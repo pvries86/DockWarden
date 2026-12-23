@@ -1,0 +1,12 @@
+services:
+  dockwarden:
+    image: ghcr.io/pvries86/dockwarden:latest
+    container_name: dockwarden
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    volumes:
+      - ${DATA_FOLDER:-./data}:/data   # must be owned by user 1000
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
