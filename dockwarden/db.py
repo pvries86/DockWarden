@@ -35,7 +35,7 @@ def init():
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
         have = {r["name"] for r in c.execute("PRAGMA table_info(problems)")}
-        for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT"), ("times", "TEXT")):
+        for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT"), ("times", "TEXT"), ("line_at", "TEXT")):
             if column not in have:
                 c.execute(f"ALTER TABLE problems ADD COLUMN {column} {kind}")
     config.saved = get("settings", {})
@@ -87,7 +87,7 @@ def save_errors(server, name, errors, until):
                 pid = c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total,last_at) VALUES(?,?,?,?,?,?,?,?,?)",
                                 (server, name, e["pattern"], e["line"], e["next"], e["day"], e["day"], e["count"], e["last"])).lastrowid
             times = sorted((json.loads(old["times"] or "[]") if old else []) + e.get("times", [e["last"]]))[-text.KEEP_TIMES:]
-            c.execute("UPDATE problems SET times=? WHERE id=?", (json.dumps(times), pid))
+            c.execute("UPDATE problems SET times=?, line_at=? WHERE id=?", (json.dumps(times), e.get("at"), pid))
             c.execute("INSERT INTO counts VALUES(?,?,?) ON CONFLICT DO UPDATE SET count=count+excluded.count", (pid, e["day"], e["count"]))
         _put(c, f"read:{server}/{name}", until)
 

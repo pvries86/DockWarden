@@ -50,7 +50,7 @@ def group(lines, secrets=()):
         raw_key = (time[:10], pattern(t))
         if raw_key not in groups:
             line = clean(t[:1000], secrets)[:330]
-            open_ = groups[raw_key] = {"day": time[:10], "count": 0, "line": line, "next": "", "pattern": pattern(line)}
+            open_ = groups[raw_key] = {"day": time[:10], "count": 0, "line": line, "at": time[:19], "next": "", "pattern": pattern(line)}
         groups[raw_key]["count"] += 1
         groups[raw_key]["last"] = time[:19]
         groups[raw_key]["times"] = (groups[raw_key].get("times", []) + [time[:19]])[-KEEP_TIMES:]

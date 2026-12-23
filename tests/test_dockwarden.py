@@ -187,6 +187,7 @@ class Review(Base):
         self.assertEqual((len(times), times[0], times[-1]), (20, "2026-01-01T10:00:10", "2026-01-02T10:00:14"))
         shown = web.problem(p["id"], {})
         self.assertIn("Latest times", shown)
+        self.assertIn(f"<pre><time>{web.clock('2026-01-02T10:00:00', '%-d %b %H:%M:%S')}</time> error x", shown)
         self.assertIn(web.clock("2026-01-02T10:00:14", "%a %-d %b, %H:%M:%S"), shown)
         with db.connect() as c:                                # from before times were kept
             c.execute("UPDATE problems SET times=NULL, last_at=NULL")
@@ -364,7 +365,7 @@ class Status(Base):
 
     def test_old_database(self):
         with db.connect() as c:
-            for column in ("status", "resolved_at", "last_at", "times"):
+            for column in ("status", "resolved_at", "last_at", "times", "line_at"):
                 c.execute(f"ALTER TABLE problems DROP COLUMN {column}")
             c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total) VALUES('a','old','p','l','',?,?,5)", (TODAY, TODAY))
         db.init()

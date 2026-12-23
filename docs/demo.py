@@ -34,7 +34,7 @@ def fill():
         for back, n in enumerate(reversed(days)):
             if n:
                 day = (today - dt.timedelta(days=back)).isoformat()
-                db.save_errors(server, name, [{"day": day, "pattern": text.pattern(line), "count": n, "line": line, "next": "", "last": day + "T00:01:00"}], NOW)
+                db.save_errors(server, name, [{"day": day, "pattern": text.pattern(line), "count": n, "line": line, "next": "", "last": day + "T00:01:00", "at": day + "T00:01:00"}], NOW)
         with db.connect() as c:
             c.execute("UPDATE problems SET verdict=?, summary=?, advice=?, judged_at=? WHERE server=? AND name=?",
                       (verdict, summary, advice, NOW - 7200, server, name))

@@ -63,6 +63,11 @@ def last_days(days, n):
 
 # ---------- pieces of HTML
 
+def stamp(p):
+    """The time of the log line that is shown, in front of it as in a log."""
+    return f'<time>{clock(p["line_at"], "%-d %b %H:%M:%S")}</time> ' if p["line_at"] else ""
+
+
 def icon(view):
     return f'<svg class="i {view}" viewBox="0 0 16 16" aria-hidden="true">{ICONS[view]}</svg>'
 
@@ -243,7 +248,7 @@ def problem(pid, q):
     if link := dozzle(p["server"], p["name"]):
         acts.append(f'<a class="button" href="{h(link)}" target="_blank" rel="noopener">Open in Dozzle</a>')
     total = p["total"] + sum(r["total"] for r in p["related"])
-    lines = "".join(f'<li><span class="log">{h(r["line"])}</span><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}, {clock(r["last_at"] or r["last_seen"])}</small></li>' for r in
+    lines = "".join(f'<li><span class="log">{stamp(r)}{h(r["line"])}</span><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}, {clock(r["last_at"] or r["last_seen"])}</small></li>' for r in
                     sorted(p["related"], key=lambda r: -r["total"]))
     judged = f'Judged by Claude {ago(p["judged_at"])}. It can be wrong: check the log line.' if p["judged_at"] and p["verdict"] else "Not judged by Claude yet."
     times = sorted((t for r in [p, *p["related"]] for t in json.loads(r["times"] or "[]")), reverse=True)[:text.KEEP_TIMES]
@@ -253,7 +258,7 @@ def problem(pid, q):
     band = f"""<p class="facts"><span class="tag {view}">{VIEWS[view]}</span> <a href="{h(url(container=p["server"] + "/" + p["name"]))}">{h(p["name"])}</a> on {h(p["server"])}</p>
 <h1 class="long">{h(p["summary"] or "Error in " + p["name"])}</h1>{f'<p class="advice">{h(p["advice"])}</p>' if p["advice"] else ''}<div class="acts">{"".join(acts)}</div>"""
     body = f"""<p class="hint">{judged}</p>
-<section><h2>Log line</h2><pre>{h(p["line"])}{chr(10) + h(p["next"]) if p["next"] else ""}</pre></section>
+<section><h2>Log line</h2><pre>{stamp(p)}{h(p["line"])}{chr(10) + h(p["next"]) if p["next"] else ""}</pre></section>
 <section><h2>Errors per day</h2><p>{plural(total, "time")} since {dt.date.fromisoformat(first):%-d %b %Y}, last {ago(p["seen"])}, {clock(p["seen"])}</p>{chart(p["all_days"])}</section>
 {latest}
 {f'<section><h2>Related errors</h2><p>Claude thinks these have the same cause.</p><ul class="plain">{lines}</ul></section>' if lines else ''}"""
