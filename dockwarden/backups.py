@@ -67,7 +67,7 @@ def parse(snapshots, policies):
 
 
 def hours(seconds):
-    n, unit = (round(seconds / DAY), "day") if seconds >= 2 * DAY else (max(1, round(seconds / 3600)), "hour")
+    n, unit = (int(seconds // DAY), "day") if seconds >= 2 * DAY else (max(1, int(seconds // 3600)), "hour")
     return f"{n} {unit}{'' if n == 1 else 's'}"
 
 

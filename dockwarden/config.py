@@ -20,6 +20,7 @@ def _get(name, default=""):
 
 SERVERS = _servers(_get("SERVERS", "local=unix:///var/run/docker.sock"))
 DATA_DIR = _get("DATA_DIR", "/data")
+VERSION = _get("DOCKWARDEN_VERSION", "development")
 PORT = int(_get("PORT", "8080"))
 NTFY_URL = _get("NTFY_URL", "https://ntfy.sh").rstrip("/")
 NTFY_TOPIC = _get("NTFY_TOPIC")

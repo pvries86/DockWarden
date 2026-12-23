@@ -1,7 +1,7 @@
 """The web interface: plain HTML without JavaScript. There is no login, so put it behind a proxy that has one."""
 import datetime as dt, http.server, json, os, re, time, urllib.parse
 from html import escape as h
-from . import backups, collect, config, crash, db, notify
+from . import backups, claude, collect, config, crash, db, notify
 
 VIEWS = {"action": "Needs action", "watch": "Keep an eye on", "unjudged": "Not judged", "harmless": "Harmless",
          "ignored": "Ignored", "resolved": "Resolved"}
@@ -186,11 +186,12 @@ def problems(q):
         shown = [view]
         head = f"{VIEWS[view]}: {head}" if box else VIEWS[view]
     else:
-        shown = ["action", "watch"] if not box else [v for v in VIEWS if groups[v]] or ["action"]
+        shown = ["action", "watch"] + ["unjudged"] * (not claude.available()) if not box else [v for v in VIEWS if groups[v]] or ["action"]
     _, d = status()
     t, c = db.get("collected"), d["claude_24h"]
     facts = (f'Logs read {ago(t) if t else "not yet"}. Nightly check {"done" if d["nightly"] else "overdue"}. '
-             f'Claude used {c["calls"]} of {c["limit"]} calls in 24 hours.')
+             + (f'Claude used {c["calls"]} of {c["limit"]} calls in 24 hours.' if claude.available() else
+                "Claude is not set up, so errors are not judged."))
     if box:
         facts = f'On {h(box.partition("/")[0])}. <a href="/">Back to all containers</a>'
         if link := dozzle(*box.split("/", 1)) if "/" in box else None:
@@ -205,7 +206,7 @@ def problems(q):
         items = groups[v]
         if v == "unjudged" and items:
             extra = '<p class="hint">Errors that happened only once or twice are not judged, unless they look severe.</p>'
-            extra += '<form method="post" action="/review"><button>Judge new errors now</button></form>' if not box else ""
+            extra += '<form method="post" action="/review"><button>Judge new errors now</button></form>' if not box and claude.available() else ""
         else:
             extra = ""
         rows = "".join(entry(p) for p in items[:300])
@@ -316,7 +317,8 @@ def settings(q, values=None, errors=None):
     groups = "".join(f'<fieldset><legend>{g}</legend>{"".join(field(k, values[k], (errors or {}).get(k)) for k in names)}</fieldset>'
                      for g, names in config.GROUPS.items())
     known = {"Servers": ", ".join(config.SERVERS), "Topic for ntfy": "filled in" if config.NTFY_TOPIC else "missing, so nothing can be sent",
-             "Login for Claude": "filled in" if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY") else "missing"}
+             "Login for Claude": "filled in" if claude.available() else "missing, so errors are counted but not judged",
+             "Version": config.VERSION}
     facts = "".join(f"<tr><th>{k}<td>{h(v)}" for k, v in known.items())
     test = '<form method="post" action="/test"><button>Send a test notification</button></form>' if config.NTFY_TOPIC else ""
     wrong = f'<p class="warn">{icon("action")} Nothing was saved. Correct the {plural(len(errors), "field")} marked below.</p>' if errors else ""

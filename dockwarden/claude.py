@@ -10,7 +10,15 @@ class Budget(Exception):
     pass
 
 
+def available():
+    """Without Claude everything else keeps working; errors are then counted, but not judged."""
+    return bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY")
+                or os.path.exists(os.path.join(config.CLAUDE_HOME, ".claude", ".credentials.json")))
+
+
 def check_budget(kind):
+    if not available():
+        raise Budget("Claude is not set up")
     since = time.time() - 86400
     used = dict(db.rows("SELECT kind, count(*) FROM calls WHERE time > ? GROUP BY kind", (since,)))
     if sum(used.values()) >= config.MAX_CALLS_PER_DAY:

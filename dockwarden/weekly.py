@@ -42,6 +42,8 @@ def gather(today):
 
 
 def run():
+    if not claude.available():
+        return print("weekly: skipped, Claude is not set up", flush=True)
     now, today = time.time(), dt.date.today()
     if now - db.get("nightly_ok", 0) > 36 * 3600:
         notify.send("weekly", "Weekly report: data missing", "The nightly check has not succeeded for more than 36 hours, "

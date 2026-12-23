@@ -37,7 +37,7 @@ def due():
 
 
 def run():
-    items = due()
+    items = due() if claude.available() else []
     if not items:
         return
     try:

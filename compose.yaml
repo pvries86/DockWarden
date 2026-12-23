@@ -5,8 +5,13 @@ services:
     restart: unless-stopped
     init: true
     env_file: .env
+    ports:
+      - ${WEB_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080   # there is no login, see README
     volumes:
       - ${DATA_FOLDER:-./data}:/data   # must be owned by user 1000
+      - /var/run/docker.sock:/var/run/docker.sock   # not needed if SERVERS only has tcp:// addresses
+    group_add:
+      - ${DOCKER_GID:?fill in DOCKER_GID in .env}   # gives access to docker.sock
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 1g

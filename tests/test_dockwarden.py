@@ -1,6 +1,6 @@
 import datetime as dt, http.client, http.server, io, json, os, struct, subprocess, tempfile, threading, time, unittest, urllib.parse
 from unittest import mock
-os.environ.update(DATA_DIR=tempfile.mkdtemp(), SERVERS="a=tcp://a:1,b=tcp://b:1", MODE="shadow")
+os.environ.update(DATA_DIR=tempfile.mkdtemp(), SERVERS="a=tcp://a:1,b=tcp://b:1", MODE="shadow", CLAUDE_CODE_OAUTH_TOKEN="x")
 from dockwarden import __main__ as app, backups, claude, collect, config, crash, db, docker_api, nightly, review, text, web, weekly
 
 TODAY = dt.date.today().isoformat()
@@ -164,6 +164,20 @@ class Review(Base):
         with db.connect() as c:
             c.executemany("INSERT INTO calls(time,kind) VALUES(?,'crash')", [(int(time.time()),)] * 10)
         self.assertRaises(claude.Budget, claude.check_budget, "crash")
+
+    def test_without_claude(self):
+        db.save_errors("a", "app", [error()], 1)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": ""}):
+            self.assertEqual(self.go(), (0, []))
+            weekly.run()
+            page = web.problems({})
+            with mock.patch.object(crash, "gather", return_value=({"status_now": "running"}, "", set())):
+                crash.handle("a", "1", "app", "crash", "code 1")
+        self.assertIn("error x", page)
+        self.assertIn("Claude is not set up", page)
+        sent = self.sent()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("Claude is not set up", sent[0][1])
 
     def test_failure_pauses(self):
         r = subprocess.CompletedProcess([], 1, '{"is_error":true,"result":"usage limit"}', "")
