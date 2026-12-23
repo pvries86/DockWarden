@@ -22,11 +22,11 @@ def due():
     for p in db.rows("""SELECT p.*, (SELECT max(count) FROM counts WHERE problem_id=p.id) peak,
                           (SELECT count(*) FROM counts WHERE problem_id=p.id) days,
                           (SELECT count FROM counts WHERE problem_id=p.id ORDER BY day DESC LIMIT 1) latest
-                        FROM problems p ORDER BY p.verdict IS NOT NULL, p.total DESC"""):
+                        FROM problems p WHERE p.status='open' ORDER BY p.verdict IS NOT NULL, p.total DESC"""):
         if p["verdict"]:
             wanted = p["latest"] >= 100 and p["latest"] >= 10 * (p["judged_peak"] or 1)
         else:
-            wanted = p["total"] >= MIN_COUNT or text.SEVERE.search(p["line"])
+            wanted = p["total"] >= MIN_COUNT or p["attempts"] < 0 or text.SEVERE.search(p["line"])
         key = (p["server"], p["name"])
         if wanted and not skip(p["name"], p["line"]) and per.get(key, 0) < PER_CONTAINER:
             per[key] = per.get(key, 0) + 1
@@ -46,7 +46,7 @@ def run():
                                     "first_seen": p["first_seen"], "line": p["line"], **({"next_line": p["next"]} if p["next"] else {}),
                                     **({"note": "much more often than before"} if p["verdict"] else {})}, ensure_ascii=False) for p in items)
     known = "\n".join(json.dumps({"id": p["id"], "container": p["name"], "verdict": p["verdict"], "summary": p["summary"]}, ensure_ascii=False)
-                      for p in db.rows("SELECT * FROM problems WHERE verdict IN ('action','watch') AND same_as IS NULL "
+                      for p in db.rows("SELECT * FROM problems WHERE verdict IN ('action','watch') AND status='open' AND same_as IS NULL "
                                        "AND last_seen >= date('now','-14 days') ORDER BY verdict, total DESC LIMIT 40"))
     answer = claude.ask_json("review", f"<known_problems>\n{known or '(none)'}\n</known_problems>\n<errors>\n{listing}\n</errors>", SYSTEM)
     now, verdicts, alerts, tally = int(time.time()), {}, [], {}
@@ -63,7 +63,7 @@ def run():
             parent = v.get("same_as")
             # only accept a link to a problem that exists and is not itself linked, so chains and loops cannot occur
             if parent == p["id"] or (verdicts.get(parent) or {}).get("same_as") or not isinstance(parent, int) or not c.execute(
-                    "SELECT 1 FROM problems WHERE id=? AND same_as IS NULL", (parent,)).fetchone():
+                    "SELECT 1 FROM problems WHERE id=? AND same_as IS NULL AND status='open'", (parent,)).fetchone():
                 parent = None
             summary, advice = (text.clean(str(v.get(k) or ""))[:300] for k in ("summary", "advice"))
             c.execute("UPDATE problems SET verdict=?, summary=?, advice=?, judged_at=?, judged_peak=?, same_as=? WHERE id=?",

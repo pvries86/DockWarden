@@ -20,7 +20,12 @@ At the limit, crash notifications still arrive, without analysis. `/status` show
 2. Create the data folder, owned by user 1000.
 3. `docker compose up -d`
 
-Put known, harmless errors in `ignore.txt` in the data folder, one per line: `container name: part of the error line`.
+## Web interface
+On port 8080: problems with an explanation, advice and the course over 30 days, plus containers, notifications and weekly reports.
+Errors with the same cause are shown as one problem. *Resolve* reports it again if it comes back, *Ignore* does not.
+Problems that stay away for 14 days are resolved automatically. There is **no login**: put it behind a reverse proxy that has one.
+
+You can also put known, harmless errors in `ignore.txt` in the data folder, one per line: `container name: part of the error line`.
 `/status` on port 8080 returns 200 if everything works, and 503 if a server cannot be reached or the nightly check did not run.
 
 ## Security and privacy

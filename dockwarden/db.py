@@ -34,6 +34,10 @@ def init():
     with connect() as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
+        have = {r["name"] for r in c.execute("PRAGMA table_info(problems)")}
+        for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT")):
+            if column not in have:
+                c.execute(f"ALTER TABLE problems ADD COLUMN {column} {kind}")
 
 
 def get(key, default=None):
@@ -60,18 +64,21 @@ def save_errors(server, name, errors, until):
     """Errors and the point up to which we have read are saved together, so nothing is counted twice or lost."""
     with connect() as c:
         for e in errors:
-            old = c.execute("SELECT id, last_seen, verdict FROM problems WHERE server=? AND name=? AND pattern=?",
+            old = c.execute("SELECT id, last_seen, verdict, status, resolved_at FROM problems WHERE server=? AND name=? AND pattern=?",
                             (server, name, e["pattern"])).fetchone()
             if old:
                 pid = old["id"]
-                c.execute("UPDATE problems SET total=total+?, line=?, next=?, first_seen=min(first_seen,?), last_seen=max(last_seen,?) "
-                          "WHERE id=?", (e["count"], e["line"], e["next"], e["day"], e["day"], pid))
+                c.execute("UPDATE problems SET total=total+?, line=?, next=?, first_seen=min(first_seen,?), last_seen=max(last_seen,?), "
+                          "last_at=max(coalesce(last_at,''),?) WHERE id=?", (e["count"], e["line"], e["next"], e["day"], e["day"], e["last"], pid))
                 gap = c.execute("SELECT julianday(?)-julianday(?)", (e["day"], old["last_seen"])).fetchone()[0]
-                if old["verdict"] and gap > 14:  # back after a long silence: look again
+                resolved = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(old["resolved_at"] or 0))
+                if old["status"] == "resolved" and e["last"] > resolved:  # back after it was resolved: judge and report again
+                    c.execute("UPDATE problems SET status='open', verdict=NULL, attempts=-1, alerted_at=NULL, same_as=NULL WHERE id=?", (pid,))
+                elif old["verdict"] and gap > 14:  # back after a long silence: look again
                     c.execute("UPDATE problems SET verdict=NULL, attempts=0 WHERE id=?", (pid,))
             else:
-                pid = c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total) VALUES(?,?,?,?,?,?,?,?)",
-                                (server, name, e["pattern"], e["line"], e["next"], e["day"], e["day"], e["count"])).lastrowid
+                pid = c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total,last_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                                (server, name, e["pattern"], e["line"], e["next"], e["day"], e["day"], e["count"], e["last"])).lastrowid
             c.execute("INSERT INTO counts VALUES(?,?,?) ON CONFLICT DO UPDATE SET count=count+excluded.count", (pid, e["day"], e["count"]))
         _put(c, f"read:{server}/{name}", until)
 
@@ -81,10 +88,27 @@ def save_notification(kind, title, body, result):
         c.execute("INSERT INTO notifications(time,kind,title,body,result) VALUES(?,?,?,?,?)", (int(time.time()), kind, title, body, result))
 
 
+def set_status(pid, action):
+    """Resolve, ignore or reopen a problem together with everything that has the same cause. Returns False if it does not exist."""
+    with connect() as c:
+        if not c.execute("SELECT 1 FROM problems WHERE id=?", (pid,)).fetchone():
+            return False
+        if action == "judge":  # attempts=-1 means: judge this, even if it happened only once
+            c.execute("UPDATE problems SET status='open', verdict=NULL, same_as=NULL, attempts=-1 WHERE id=?", (pid,))
+            c.execute("UPDATE problems SET verdict=NULL, same_as=NULL, attempts=-1 WHERE same_as=?", (pid,))
+        else:
+            status = {"resolve": "resolved", "ignore": "ignored", "reopen": "open"}[action]
+            c.execute("UPDATE problems SET status=?, resolved_at=? WHERE id=? OR same_as=?",
+                      (status, int(time.time()) if status == "resolved" else None, pid, pid))
+        return True
+
+
 def cleanup():
     limit = time.time() - config.KEEP_DAYS * 86400
     day = time.strftime("%Y-%m-%d", time.gmtime(limit))
     with connect() as c:
+        quiet = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 14 * 86400))
+        c.execute("UPDATE problems SET status='resolved', resolved_at=? WHERE status='open' AND last_seen < ?", (int(time.time()), quiet))
         c.execute("DELETE FROM problems WHERE last_seen < ?", (day,))
         c.execute("DELETE FROM counts WHERE day < ?", (day,))
         c.execute("DELETE FROM notifications WHERE time < ?", (limit,))

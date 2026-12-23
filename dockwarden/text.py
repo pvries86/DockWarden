@@ -49,8 +49,10 @@ def group(lines, secrets=()):
             line = clean(t[:1000], secrets)[:330]
             open_ = groups[raw_key] = {"day": time[:10], "count": 0, "line": line, "next": "", "pattern": pattern(line)}
         groups[raw_key]["count"] += 1
+        groups[raw_key]["last"] = time[:19]
     merged = {}
     for g in groups.values():
         if (m := merged.setdefault((g["day"], g["pattern"]), g)) is not g:
             m["count"] += g["count"]
+            m["last"] = max(m["last"], g["last"])
     return total, list(merged.values())

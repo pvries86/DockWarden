@@ -1,7 +1,7 @@
-import datetime as dt, io, json, os, struct, subprocess, tempfile, time, unittest
+import datetime as dt, http.client, http.server, io, json, os, struct, subprocess, tempfile, threading, time, unittest
 from unittest import mock
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), SERVERS="a=tcp://a:1,b=tcp://b:1", MODE="shadow")
-from dockwarden import __main__ as app, claude, collect, crash, db, docker_api, nightly, review, text, weekly
+from dockwarden import __main__ as app, claude, collect, crash, db, docker_api, nightly, review, text, web, weekly
 
 TODAY = dt.date.today().isoformat()
 
@@ -11,7 +11,7 @@ def ev(action, t=1000, **a):
 
 
 def error(line="error x", count=5, day=TODAY):
-    return {"day": day, "pattern": text.pattern(line), "count": count, "line": line, "next": ""}
+    return {"day": day, "pattern": text.pattern(line), "count": count, "line": line, "next": "", "last": day + "T00:00:00"}
 
 
 class Base(unittest.TestCase):
@@ -199,6 +199,95 @@ class Weekly(Base):
         with mock.patch.dict(app.JOBS, {"weekly": mock.Mock(side_effect=RuntimeError)}):
             self.assertFalse(app.run("weekly"))
         self.assertEqual(self.sent()[0][0], "Weekly report failed")
+
+
+class Status(Base):
+    def add(self, line="error x", last="T00:00:00", until=1):
+        db.save_errors("a", "app", [{**error(line), "last": TODAY + last}], until)
+        return db.rows("SELECT * FROM problems ORDER BY id DESC")[0]["id"]
+
+    def row(self, pid):
+        return db.rows("SELECT * FROM problems WHERE id=?", (pid,))[0]
+
+    def test_resolve_and_return(self):
+        pid = self.add()
+        db.set_status(pid, "resolve")
+        with db.connect() as c:
+            c.execute("UPDATE problems SET verdict='action', alerted_at=1, resolved_at=strftime('%s', ?)", (TODAY + "T12:00:00",))
+        self.add(last="T11:00:00")                             # a line from before it was resolved
+        self.assertEqual(self.row(pid)["status"], "resolved")
+        self.add(last="T13:00:00")
+        r = self.row(pid)
+        self.assertEqual((r["status"], r["verdict"], r["alerted_at"]), ("open", None, None))
+        self.assertEqual(len(review.due()), 1)
+
+    def test_related_follow(self):
+        a, b = self.add(), self.add("error y")
+        with db.connect() as c:
+            c.execute("UPDATE problems SET same_as=? WHERE id=?", (a, b))
+        db.set_status(a, "ignore")
+        self.assertEqual(self.row(b)["status"], "ignored")
+        self.assertEqual((review.due(), weekly.gather(dt.date.today())[1]), ([], 0))
+        self.assertFalse(db.set_status(999, "ignore"))
+
+    def test_old_database(self):
+        with db.connect() as c:
+            for column in ("status", "resolved_at", "last_at"):
+                c.execute(f"ALTER TABLE problems DROP COLUMN {column}")
+            c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total) VALUES('a','old','p','l','',?,?,5)", (TODAY, TODAY))
+        db.init()
+        self.assertIn("old", web.problems({"view": "unjudged"}))
+
+
+class Pages(Base):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), web.Web)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def ask(self, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        c.request("POST" if body is not None else "GET", path, body, headers)
+        r = c.getresponse()
+        out = r.status, r.read().decode()
+        c.close()
+        return out
+
+    def test_pages(self):
+        for path in ("/", "/?view=harmless", "/containers", "/notifications", "/reports", "/style.css", "/icon.svg", "/healthy"):
+            self.assertEqual(self.ask(path)[0], 200, path)
+        for path in ("/nope", "/problem/999", "/reports/999", "/../etc/passwd"):
+            self.assertEqual(self.ask(path)[0], 404, path)
+        self.assertIn(self.ask("/status")[0], (200, 503))
+
+    def test_log_text_is_escaped(self):
+        db.save_errors("a", "app", [error("error <script>alert(1)</script>")], 1)
+        db.put("containers", {"a": {"app": ["1", 0, "<b>x"]}})
+        db.save_notification("x", "<img src=x>", "<script>", "sent")
+        pid = db.rows("SELECT id FROM problems")[0]["id"]
+        for path in ("/?view=unjudged", f"/problem/{pid}", "/containers", "/notifications", '/?container="><script>'):
+            out = self.ask(path)[1]
+            for bad in ("<script", "<img src=x", "<b>x"):
+                self.assertNotIn(bad, out, path)
+
+    def test_actions(self):
+        db.save_errors("a", "app", [error()], 1)
+        pid = db.rows("SELECT id FROM problems")[0]["id"]
+        self.assertEqual(self.ask(f"/problem/{pid}", "do=ignore", **{"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.ask(f"/problem/{pid}", "do=ignore", Origin="https://evil.example")[0], 403)
+        self.assertEqual(db.rows("SELECT status FROM problems")[0][0], "open")
+        self.assertEqual(self.ask(f"/problem/{pid}", "do=ignore", **{"Sec-Fetch-Site": "same-origin"})[0], 303)
+        self.assertEqual(db.rows("SELECT status FROM problems")[0][0], "ignored")
+        self.assertEqual(self.ask(f"/problem/{pid}", "do=drop")[0], 404)
+
+    def test_axis(self):
+        for n in (1, 2, 7, 10, 14, 99, 101, 2714):
+            self.assertTrue(n <= web.nice(n) <= 2 * n, (n, web.nice(n)))
 
 
 class Schedule(unittest.TestCase):
