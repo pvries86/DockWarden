@@ -1,4 +1,4 @@
-"""Small Docker API client. Read-only, except for running 'df' inside a container to measure disk space."""
+"""Small Docker API client. Read-only, except for running fixed commands inside a container: 'df' and two that list Kopia backups."""
 import http.client, json, socket, struct, urllib.parse
 from . import config
 
@@ -53,6 +53,11 @@ def _json(*a, **kw):
 
 def containers(server, running_only=False):
     return [c["Id"] for c in _json(server, "GET", "/containers/json", {"all": 0 if running_only else 1})]
+
+
+def listing(server):
+    """[(id, name, image, state)]"""
+    return [(c["Id"], c["Names"][0].lstrip("/"), c["Image"], c["State"]) for c in _json(server, "GET", "/containers/json", {"all": 1}) if c.get("Names")]
 
 
 def inspect(server, cid):
@@ -118,13 +123,21 @@ def events(server, since):
         c.close()
 
 
-def _df(server, cid):
-    x = _json(server, "POST", f"/containers/{cid}/exec", body={"AttachStdout": True, "Cmd": ["df", "-P", "/"]})
-    c, r = _request(server, "POST", f"/exec/{x['Id']}/start", body={"Detach": False, "Tty": False})
+def run(server, cid, command, timeout=60):
+    """Runs a command in a container and returns its output, without error messages."""
+    x = _json(server, "POST", f"/containers/{cid}/exec", body={"AttachStdout": True, "Cmd": command})
+    c, r = _request(server, "POST", f"/exec/{x['Id']}/start", body={"Detach": False, "Tty": False}, timeout=timeout)
     try:
         out = b"".join(b for _, b in _chunks(r, False)).decode(errors="replace")
     finally:
         c.close()
+    if code := _json(server, "GET", f"/exec/{x['Id']}/json").get("ExitCode"):
+        raise RuntimeError(f"{command[0]} stopped with code {code}")
+    return out
+
+
+def _df(server, cid):
+    out = run(server, cid, ["df", "-P", "/"])
     return int(out.strip().splitlines()[-1].split()[4].rstrip("%"))
 
 
@@ -135,6 +148,6 @@ def disk_percent(server):
     for cid in sorted(containers(server, running_only=True), key=lambda i: not i.startswith(me)):
         try:
             return _df(server, cid)
-        except (ApiError, ValueError, IndexError):
+        except (ApiError, RuntimeError, ValueError, IndexError):
             continue  # no df in this image
     raise RuntimeError("no running container with df")

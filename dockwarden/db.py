@@ -38,6 +38,7 @@ def init():
         for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT")):
             if column not in have:
                 c.execute(f"ALTER TABLE problems ADD COLUMN {column} {kind}")
+    config.saved = get("settings", {})
 
 
 def get(key, default=None):
@@ -53,6 +54,12 @@ def _put(c, key, value):
 def put(key, value):
     with connect() as c:
         _put(c, key, value)
+
+
+def save_settings(values):
+    """Only what differs from the starting value is stored."""
+    config.saved = {k: v for k, v in values.items() if v != config.start_value(k)}
+    put("settings", config.saved)
 
 
 def rows(sql, args=()):

@@ -1,4 +1,5 @@
-"""All settings come from environment variables; see .env.example."""
+"""Secrets and addresses come from environment variables (.env.example). The rest (SETTINGS) can be changed in the web interface;
+an environment variable with the same name then only is the starting value."""
 import os, re
 
 
@@ -24,23 +25,102 @@ NTFY_URL = _get("NTFY_URL", "https://ntfy.sh").rstrip("/")
 NTFY_TOPIC = _get("NTFY_TOPIC")
 NTFY_TOKEN = _get("NTFY_TOKEN")
 DOZZLE_URL = _get("DOZZLE_URL").rstrip("/")
-SHADOW = _get("MODE", "active").lower() == "shadow"          # do everything, but store notifications instead of sending them
 CLAUDE_HOME = _get("CLAUDE_HOME", os.path.join(DATA_DIR, "home"))
 CLAUDE_BIN = _get("CLAUDE_BIN", os.path.join(CLAUDE_HOME, ".local/bin/claude"))
-CLAUDE_MODEL = _get("CLAUDE_MODEL", "sonnet")                # crashes and the weekly report
-REVIEW_MODEL = _get("REVIEW_MODEL", "haiku")                 # new kinds of errors during the day
-REPORT_LANGUAGE = _get("REPORT_LANGUAGE", "English")
-MAX_CALLS_PER_DAY = int(_get("MAX_CALLS_PER_DAY", "20"))     # all Claude calls together, over 24 hours
-MAX_REVIEWS_PER_DAY = int(_get("MAX_REVIEWS_PER_DAY", "10")) # part of the total, so crashes always keep room
-COLLECT_MINUTES = int(_get("COLLECT_MINUTES", "15"))
-REVIEW_MINUTES = int(_get("REVIEW_MINUTES", "60"))
-IGNORE_EXIT_CODES = set(filter(None, _get("IGNORE_EXIT_CODES", "0,130,137,143").replace(" ", "").split(",")))
 CRASH_DELAY = int(_get("CRASH_DELAY", "25"))                 # seconds, so an automatic restart becomes visible
 CRASH_COOLDOWN = int(_get("CRASH_COOLDOWN", "21600"))        # seconds, per container and kind
-DISK_LIMIT = int(_get("DISK_LIMIT", "85"))
-RESTART_LIMIT = int(_get("RESTART_LIMIT", "5"))
-KEEP_DAYS = int(_get("KEEP_DAYS", "90"))
-NIGHTLY_AT = _get("NIGHTLY_AT", "01:00")
-WEEKLY_DAY = int(_get("WEEKLY_DAY", "7"))                    # 1 = Monday, 7 = Sunday
-WEEKLY_AT = _get("WEEKLY_AT", "10:00")
-QUIET_UNTIL = _get("QUIET_UNTIL", "08:30")                   # non-urgent findings at night are delivered at this time
+
+
+# ---------- settings: each kind turns text into a value, or raises ValueError with an explanation
+
+def _number(low, high):
+    def parse(text):
+        if not re.fullmatch(r"\d{1,6}", text) or not low <= int(text) <= high:
+            raise ValueError(f"Fill in a whole number from {low} to {high}.")
+        return int(text)
+    parse.html = f'type="number" min="{low}" max="{high}" required'
+    return parse
+
+
+def _pattern(regex, html, message):
+    def parse(text):
+        if not re.fullmatch(regex, text):
+            raise ValueError(message)
+        return text
+    parse.html = html
+    return parse
+
+
+def _choice(options):
+    def parse(text):
+        if text.lower() not in options:
+            raise ValueError("Choose one of: " + ", ".join(options) + ".")
+        return text.lower()
+    parse.options = options
+    return parse
+
+
+def _codes(text):
+    codes = text.replace(" ", "")
+    if not re.fullmatch(r"(\d{1,3}(,\d{1,3})*)?", codes):
+        raise ValueError("Fill in numbers separated by commas.")
+    return codes
+
+
+_codes.html = 'type="text" maxlength="200"'
+_time = _pattern(r"([01]\d|2[0-3]):[0-5]\d", 'type="time" required', "Fill in a time such as 08:30.")
+_model = _pattern(r"[a-z][a-zA-Z0-9.\-\[\]]{1,60}", 'type="text" list="models" maxlength="60" required', "Fill in haiku, sonnet, opus or a full model name.")
+_days = _choice({str(i): d for i, d in enumerate(("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"), 1)})
+
+# group -> name: (default, parse, label, explanation)
+GROUPS = {
+    "Notifications": {
+        "MODE": ("active", _choice({"active": "Send notifications", "shadow": "Shadow mode (store only)"}), "Mode", ""),
+        "QUIET_UNTIL": ("08:30", _time, "Quiet until", "Findings that can wait are delivered at this time. Crashes are always sent right away."),
+        "IGNORE_EXIT_CODES": ("0,130,137,143", _codes, "Ignored exit codes", "A container that stops with one of these did not crash."),
+    },
+    "Claude": {
+        "REPORT_LANGUAGE": ("English", _pattern(r"[^\W\d_][^\W\d_ ()-]{0,29}", 'type="text" maxlength="30" required', "Fill in the name of a language."),
+                            "Language", "For analyses and reports."),
+        "CLAUDE_MODEL": ("sonnet", _model, "Model for crashes and the weekly report", ""),
+        "REVIEW_MODEL": ("haiku", _model, "Model for new errors", "Used most often, so a small model saves a lot."),
+        "MAX_CALLS_PER_DAY": ("20", _number(0, 500), "Most calls in 24 hours", "Hard limit for everything together."),
+        "MAX_REVIEWS_PER_DAY": ("10", _number(0, 500), "Of which for new errors", "Keep this lower, so there is always room for crashes."),
+        "REVIEW_MINUTES": ("60", _number(15, 1440), "Minutes between reviews", "Nothing is asked if there are no new errors."),
+    },
+    "Checks": {
+        "COLLECT_MINUTES": ("15", _number(5, 1440), "Minutes between reading the logs", "Does not use Claude."),
+        "DISK_LIMIT": ("85", _number(10, 99), "Warn when a disk is this full (%)", ""),
+        "RESTART_LIMIT": ("5", _number(1, 1000), "Warn after this many restarts in a day", ""),
+        "BACKUP_GRACE": ("12", _number(1, 720), "Hours a backup may be late", "On top of its own schedule in Kopia."),
+        "KEEP_DAYS": ("90", _number(30, 3650), "Days to keep errors and notifications", ""),
+    },
+    "Schedule": {
+        "NIGHTLY_AT": ("01:00", _time, "Nightly check", ""),
+        "WEEKLY_DAY": ("7", _days, "Day of the weekly report", ""),
+        "WEEKLY_AT": ("10:00", _time, "Time of the weekly report", ""),
+    },
+}
+SETTINGS = {name: spec for group in GROUPS.values() for name, spec in group.items()}
+saved = {}  # what was changed in the web interface, as text; filled by db.init
+
+
+def start_value(name):
+    return _get(name, SETTINGS[name][0])
+
+
+def __getattr__(name):
+    """config.DISK_LIMIT and the like: always the current value."""
+    if name == "SHADOW":  # do everything, but store notifications instead of sending them
+        return __getattr__("MODE") == "shadow"
+    if name not in SETTINGS:
+        raise AttributeError(name)
+    return SETTINGS[name][1](saved.get(name, start_value(name)))
+
+
+def check():
+    for name in SETTINGS:
+        try:
+            __getattr__(name)
+        except ValueError as e:
+            raise SystemExit(f"{name} is invalid. {e}")

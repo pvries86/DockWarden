@@ -10,10 +10,10 @@ def morning():
     return int(target.timestamp()) if now < target else None
 
 
-def send(kind, title, body, cid=None, priority=3, tags=(), deliver_at=None):
+def send(kind, title, body, cid=None, priority=3, tags=(), deliver_at=None, test=False):
     body = body[:3500]
-    if config.SHADOW or not config.NTFY_TOPIC:
-        db.save_notification(kind, title, body, "shadow" if config.SHADOW else "ntfy not configured")
+    if config.SHADOW and not test or not config.NTFY_TOPIC:
+        db.save_notification(kind, title, body, "shadow" if config.SHADOW and not test else "ntfy not configured")
         return print(f"[not sent] {title}", flush=True)
     d = {"topic": config.NTFY_TOPIC, "title": title, "message": body, "priority": priority, "tags": list(tags)}
     if cid and config.DOZZLE_URL:

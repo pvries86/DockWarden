@@ -39,12 +39,23 @@ def run():
     return restarts, issues
 
 
+def ignore_rules():
+    try:
+        with open(os.path.join(config.DATA_DIR, "ignore.txt"), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def save_ignore_rules(rules):
+    path = os.path.join(config.DATA_DIR, "ignore.txt")
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write(rules)
+    os.replace(path + ".new", path)
+
+
 def ignored():
     """ignore.txt: one 'container: part of the error line' per line."""
-    try:
-        with open(os.path.join(config.DATA_DIR, "ignore.txt")) as f:
-            lines = [r.strip() for r in f if r.strip() and not r.startswith("#")]
-    except FileNotFoundError:
-        lines = []
+    lines = [r.strip() for r in ignore_rules().splitlines() if r.strip() and not r.startswith("#")]
     rules = [(n.strip().lower(), t.strip().lower()) for n, _, t in (r.partition(":") for r in lines) if t.strip()]
     return lambda name, line: any(name.lower() == n and t in line.lower() for n, t in rules)

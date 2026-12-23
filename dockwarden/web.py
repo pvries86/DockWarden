@@ -1,7 +1,7 @@
 """The web interface: plain HTML without JavaScript. There is no login, so put it behind a proxy that has one."""
 import datetime as dt, http.server, json, os, re, time, urllib.parse
 from html import escape as h
-from . import collect, config, crash, db
+from . import backups, collect, config, crash, db, notify
 
 VIEWS = {"action": "Needs action", "watch": "Keep an eye on", "unjudged": "Not judged", "harmless": "Harmless",
          "ignored": "Ignored", "resolved": "Resolved"}
@@ -9,7 +9,10 @@ EMPTY = {"action": "Nothing needs your attention.", "watch": "Nothing to keep an
          "harmless": "No harmless errors.", "ignored": "You have not ignored anything.", "resolved": "Nothing resolved yet."}
 DONE = {"resolve": "Resolved. If it happens again, it is judged and reported again.", "ignore": "Ignored. You will not hear about this again.",
         "reopen": "Reopened.", "judge": "Claude judges this again within a minute, if the daily limit allows it.",
-        "review": "New errors are judged within a minute, if the daily limit allows it."}
+        "review": "New errors are judged within a minute, if the daily limit allows it.", "backups": "The backups are checked within a minute.",
+        "settings": "Settings saved. They apply from now on.", "rules": "Rules saved.",
+        "test": "Test sent. It should arrive on your phone within a few seconds.",
+        "test-failed": "The test could not be sent. Check NTFY_URL, NTFY_TOPIC and NTFY_TOKEN in .env."}
 ICONS = {"action": '<path d="M8 1.5 15 14H1z"/><path class="k" d="M8 6v4M8 11.6v.4"/>', "watch": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="M8 4.5V8l2.5 1.5"/>'}
 STYLE = open(os.path.join(os.path.dirname(__file__), "style.css"), encoding="utf-8").read()
 
@@ -127,7 +130,8 @@ def url(**kw):
 
 def page(title, band, body, tab="", done=""):
     tabs = "".join(f'<a href="{u}"{" aria-current=page" if t == tab else ""}>{t}</a>' for u, t in
-                   (("/", "Problems"), ("/containers", "Containers"), ("/notifications", "Notifications"), ("/reports", "Reports")))
+                   (("/", "Problems"), ("/containers", "Containers"), ("/backups", "Backups"), ("/notifications", "Notifications"), ("/reports", "Reports"),
+                    ("/settings", "Settings")))
     note = f'<p class="done" role="status">{DONE[done]}</p>' if done in DONE else ""
     shadow = '<span class="shadow" title="Notifications are stored here, not sent">Shadow mode</span>' if config.SHADOW else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -195,6 +199,8 @@ def problems(q):
         facts = '<a href="/">Back to the dock</a>'
     band = f'<h1>{h(head)}</h1><p class="facts">{facts}</p>' + ("" if box or view in VIEWS else yard(top))
     body = ""
+    if (bad := backups.count_faults()) and not box and view not in VIEWS:
+        body = f'<p class="warn">{icon("action")} <a href="/backups">{plural(bad, "backup")} need{"s" if bad == 1 else ""} attention</a></p>'
     for v in shown:
         items = groups[v]
         if v == "unjudged" and items:
@@ -261,6 +267,88 @@ def containers(q):
     return page("Containers", band, body, "Containers")
 
 
+def size(n):
+    for unit in ("bytes", "kB", "MB", "GB"):
+        if n < 1000:
+            break
+        n, unit = n / 1000, {"bytes": "kB", "kB": "MB", "MB": "GB", "GB": "TB"}[unit]
+    return f"{n:.0f} {unit}" if n >= 10 or unit == "bytes" else f"{n:.1f} {unit}"
+
+
+def backup_page(q):
+    boxes, n, body = backups.overview(), backups.count_faults(), ""
+    for key, unread, sources in boxes:
+        rows = ""
+        for r, wrong in sources:
+            state = f'{icon("action")} Needs attention' if wrong else "Up to date" if r["every"] else "Not scheduled"
+            why = "".join(f"<p>{h(w)}</p>" for w in wrong.values())
+            facts = f'<td>{ago(r["last"])}<small>{when(r["last"])}</small>' if r["last"] else "<td>Never"
+            rows += (f'<tr><td class="path">{h(r["path"])}{why}<td>{state}{facts}<td>{"every " + backups.hours(r["every"]) if r["every"] else "–"}'
+                     f'<td class=n>{num(r["files"]) if r["last"] else "–"}<td class=n>{size(r["size"]) if r["last"] else "–"}')
+        read = db.get("backups")[key]["read"]
+        body += f"""<section><h2>{h(key.partition("/")[2])} <small>on {h(key.partition("/")[0])}, checked {ago(read) if read else "not yet"}</small></h2>
+{f'<p class="warn">{icon("action")} {h(unread)}</p>' if unread else ""}{f'<div class="wide"><table><tr><th>Folder<th>State<th>Last backup<th>Schedule<th class=n>Files<th class=n>Size{rows}</table></div>' if rows else ""}</section>"""
+    if boxes:
+        head = f"{plural(n, 'backup')} need{'s' if n == 1 else ''} attention" if n else "Your backups are up to date"
+        body += '<p class="hint">This shows that backups are made, not that they can be restored. Try a restore now and then.</p>'
+    else:
+        head = "No backups found"
+        body = '<p class="empty">DockWarden looks for a running Kopia container on your servers and found none.</p>'
+    band = f"""<h1>{head}</h1><p class="facts">DockWarden asks Kopia every three hours.</p>
+<div class="acts"><form method="post" action="/backups"><button>Check now</button></form></div>"""
+    return page("Backups", band, body, "Backups", q.get("done"))
+
+
+def field(name, value, error):
+    _, parse, label, hint = config.SETTINGS[name]
+    describe = f' aria-describedby="{name}-hint"' if hint or error else ""
+    if hasattr(parse, "options"):
+        options = "".join(f'<option value="{h(k)}"{" selected" if k == value.lower() else ""}>{h(t)}</option>' for k, t in parse.options.items())
+        control = f'<select id="{name}" name="{name}"{describe}>{options}</select>'
+    else:
+        control = f'<input id="{name}" name="{name}" value="{h(value)}" {parse.html}{describe}{" aria-invalid=true" if error else ""}>'
+    note = (f'<strong>{h(error)}</strong> ' if error else "") + h(hint)
+    return f'<div class="field"><label for="{name}">{h(label)}</label>{control}{f"""<small id="{name}-hint">{note}</small>""" if note else ""}</div>'
+
+
+def settings(q, values=None, errors=None):
+    values = values or {k: config.saved.get(k, config.start_value(k)) for k in config.SETTINGS}
+    groups = "".join(f'<fieldset><legend>{g}</legend>{"".join(field(k, values[k], (errors or {}).get(k)) for k in names)}</fieldset>'
+                     for g, names in config.GROUPS.items())
+    known = {"Servers": ", ".join(config.SERVERS), "Topic for ntfy": "filled in" if config.NTFY_TOPIC else "missing, so nothing can be sent",
+             "Login for Claude": "filled in" if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY") else "missing"}
+    facts = "".join(f"<tr><th>{k}<td>{h(v)}" for k, v in known.items())
+    test = '<form method="post" action="/test"><button>Send a test notification</button></form>' if config.NTFY_TOPIC else ""
+    wrong = f'<p class="warn">{icon("action")} Nothing was saved. Correct the {plural(len(errors), "field")} marked below.</p>' if errors else ""
+    band = '<h1>Settings</h1><p class="facts">Changes apply right away, without a restart.</p>'
+    body = f"""{wrong}<form method="post" action="/settings" class="settings">{groups}
+<datalist id="models"><option value="haiku"><option value="sonnet"><option value="opus"></datalist><button>Save settings</button></form>
+<section><h2>Errors to ignore</h2><p>One per line: <span class="log">container name: part of the error line</span>. The Ignore button of a problem is easier;
+use this for errors that keep changing.</p>
+<form method="post" action="/rules"><textarea name="rules" rows="6" maxlength="15000" aria-label="Errors to ignore" spellcheck="false">
+{h(collect.ignore_rules())}</textarea><button>Save rules</button></form></section>
+<section><h2>Set in .env</h2><p>Passwords, addresses and access to servers are not shown or changed here.</p><table class="small">{facts}</table>{test}</section>"""
+    return page("Settings", band, body, "Settings", q.get("done"))
+
+
+def save_settings(form):
+    """Returns the page to show if something is wrong, otherwise None."""
+    values, errors = {}, {}
+    for name, (_, parse, _, _) in config.SETTINGS.items():
+        values[name] = form.get(name, [""])[0].strip()
+        try:
+            values[name] = str(parse(values[name]))
+        except ValueError as e:
+            errors[name] = str(e)
+    if errors:
+        return settings({}, values, errors)
+    # a new time counts from the next moment on, otherwise a report could start right after saving
+    for job, names in (("nightly", ("NIGHTLY_AT",)), ("weekly", ("WEEKLY_DAY", "WEEKLY_AT"))):
+        if any(values[n] != getattr(config, n) for n in names):
+            db.put(f"started:{job}", time.time())
+    db.save_settings(values)
+
+
 def notifications(q):
     label = {"sent": "Sent", "shadow": "Not sent, shadow mode", "ntfy not configured": "Not sent, ntfy is not set up"}
     rows = "".join(f'<li><h2>{h(r["title"])}</h2><small>{when(r["time"])} · {h(label.get(r["result"], r["result"]))}</small><p>{h(r["body"])}</p></li>'
@@ -321,7 +409,8 @@ class Web(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, STYLE, "text/css")
             if path == "/icon.svg":
                 return self.reply(200, LOGO, "image/svg+xml")
-            pages = {"/": problems, "/containers": containers, "/notifications": notifications, "/reports": reports}
+            pages = {"/": problems, "/containers": containers, "/backups": backup_page, "/notifications": notifications,
+                     "/reports": reports, "/settings": settings}
             if path in pages:
                 out = pages[path](q)
             elif m := re.fullmatch(r"/problem/(\d{1,12})", path):
@@ -348,14 +437,30 @@ class Web(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         size = self.headers.get("Content-Length", "")
-        if not self.same_site() or not size.isdigit() or int(size) > 1000:
+        if not self.same_site() or not size.isdigit() or int(size) > 60000:
             self.close_connection = True
             return self.reply(403, page("Refused", "<h1>Request refused</h1>", ""))
-        form = urllib.parse.parse_qs(self.rfile.read(int(size)).decode(errors="replace"))
+        form = urllib.parse.parse_qs(self.rfile.read(int(size)).decode(errors="replace"), keep_blank_values=True)
         action, m = form.get("do", [""])[0], re.fullmatch(r"/problem/(\d{1,12})", self.path)
         if self.path == "/review":
             db.put("started:review", 0)  # the scheduler picks it up; the daily limits still apply
             return self.reply(303, "", Location="/?view=unjudged&done=review")
+        if self.path == "/backups":
+            db.put("started:backups", 0)
+            return self.reply(303, "", Location="/backups?done=backups")
+        if self.path == "/settings":
+            if wrong := save_settings(form):
+                return self.reply(400, wrong)
+            return self.reply(303, "", Location="/settings?done=settings")
+        if self.path == "/rules" and "rules" in form:
+            collect.save_ignore_rules(form["rules"][0][:20000].replace("\r\n", "\n"))
+            return self.reply(303, "", Location="/settings?done=rules")
+        if self.path == "/test" and config.NTFY_TOPIC:
+            try:
+                notify.send("test", "Test from DockWarden", "Notifications work.", tags=["wave"], test=True)
+                return self.reply(303, "", Location="/settings?done=test")
+            except Exception:
+                return self.reply(303, "", Location="/settings?done=test-failed")
         if m and action in ("resolve", "ignore", "reopen", "judge") and db.set_status(int(m[1]), action):
             if action == "judge":
                 db.put("started:review", 0)

@@ -1,12 +1,16 @@
-"""python -m dockwarden                                   the service
-   python -m dockwarden collect|review|nightly|weekly     run one part once
-   python -m dockwarden healthy                           check for Docker"""
+"""python -m dockwarden                                           the service
+   python -m dockwarden collect|review|backups|nightly|weekly     run one part once
+   python -m dockwarden healthy                                   check for Docker"""
 import datetime as dt, http.server, sys, threading, time, urllib.request
-from . import collect, config, crash, db, nightly, notify, review, web, weekly
+from . import backups, collect, config, crash, db, nightly, notify, review, web, weekly
 
-JOBS = {"collect": collect.run, "review": review.run, "nightly": nightly.run, "weekly": weekly.run}
+JOBS = {"collect": collect.run, "review": review.run, "backups": backups.run, "nightly": nightly.run, "weekly": weekly.run}
 FAILED = {"nightly": "Nightly check failed", "weekly": "Weekly report failed"}
-EVERY = {"collect": config.COLLECT_MINUTES * 60, "review": config.REVIEW_MINUTES * 60}
+
+
+def every(job):
+    """Seconds between two runs, or None for a job with a fixed time."""
+    return {"collect": config.COLLECT_MINUTES * 60, "review": config.REVIEW_MINUTES * 60, "backups": 3 * 3600}.get(job)
 
 
 def last_moment(job, now):
@@ -14,7 +18,7 @@ def last_moment(job, now):
     h, m = map(int, (config.NIGHTLY_AT if job == "nightly" else config.WEEKLY_AT).split(":"))
     t = now.replace(hour=h, minute=m, second=0, microsecond=0)
     if job == "weekly":
-        t -= dt.timedelta(days=(now.isoweekday() - config.WEEKLY_DAY) % 7)
+        t -= dt.timedelta(days=(now.isoweekday() - int(config.WEEKLY_DAY)) % 7)
         return t if t <= now else t - dt.timedelta(days=7)
     return t if t <= now else t - dt.timedelta(days=1)
 
@@ -35,7 +39,7 @@ def run(job):
 
 def is_due(job, now):
     last = db.get(f"started:{job}", 0)
-    return now - last >= EVERY[job] if job in EVERY else last < last_moment(job, dt.datetime.fromtimestamp(now)).timestamp()
+    return now - last >= every(job) if every(job) else last < last_moment(job, dt.datetime.fromtimestamp(now)).timestamp()
 
 
 def scheduler():
@@ -43,7 +47,7 @@ def scheduler():
         db.put("started:weekly", time.time())  # collect data first, so no report right away
     while True:
         try:
-            for job in ("nightly", "collect", "review", "weekly"):
+            for job in ("nightly", "collect", "review", "backups", "weekly"):
                 if is_due(job, time.time()):
                     db.put(f"started:{job}", time.time())
                     run(job)
@@ -61,6 +65,7 @@ def main():
     if command and command not in JOBS:
         sys.exit(__doc__)
     db.init()
+    config.check()
     if command:
         sys.exit(0 if run(command) else 1)
     print(f"dockwarden started, servers: {', '.join(config.SERVERS)}{', shadow mode' if config.SHADOW else ''}", flush=True)

@@ -1,7 +1,7 @@
-import datetime as dt, http.client, http.server, io, json, os, struct, subprocess, tempfile, threading, time, unittest
+import datetime as dt, http.client, http.server, io, json, os, struct, subprocess, tempfile, threading, time, unittest, urllib.parse
 from unittest import mock
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), SERVERS="a=tcp://a:1,b=tcp://b:1", MODE="shadow")
-from dockwarden import __main__ as app, claude, collect, crash, db, docker_api, nightly, review, text, web, weekly
+from dockwarden import __main__ as app, backups, claude, collect, config, crash, db, docker_api, nightly, review, text, web, weekly
 
 TODAY = dt.date.today().isoformat()
 
@@ -20,6 +20,7 @@ class Base(unittest.TestCase):
         with db.connect() as c:
             for t in ("counts", "problems", "state", "notifications", "reports", "calls"):
                 c.execute(f"DELETE FROM {t}")
+        config.saved = {}
 
     def sent(self):
         out = [(r["title"], r["body"]) for r in db.rows("SELECT * FROM notifications ORDER BY id")]
@@ -201,6 +202,66 @@ class Weekly(Base):
         self.assertEqual(self.sent()[0][0], "Weekly report failed")
 
 
+class Backups(Base):
+    NOW = 1_800_000_000
+    PLAN = [{"target": {"host": "", "userName": "", "path": ""}, "scheduling": {"runMissed": True}},
+            {"target": {"host": "h", "userName": "u", "path": "/photos"}, "scheduling": {"intervalSeconds": 43200}}]
+
+    def snap(self, hours_ago, files=100, path="/photos", **kw):
+        t = dt.datetime.fromtimestamp(self.NOW - hours_ago * 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+        return {"source": {"host": "h", "userName": "u", "path": path}, "startTime": t, "stats": {"errorCount": 0},
+                "rootEntry": {"summ": {"files": files, "size": files * 10**6, "numFailed": 0}}, **kw}
+
+    def go(self, snaps, policies=PLAN, present=True, later=0, state="running"):
+        answers = lambda server, cid, command, timeout: json.dumps(snaps if "snapshot" in command else policies)
+        listing = lambda server: [("1", "backup", "docker.io/kopia/kopia:latest", state)] if server == "a" and present else []
+        with mock.patch.object(docker_api, "run", answers), mock.patch.object(docker_api, "listing", listing), \
+             mock.patch.object(backups.time, "time", return_value=self.NOW + later * 3600):
+            backups.run()
+            self.page = web.backup_page({})
+        return self.sent()
+
+    def test_late_and_back(self):
+        self.assertEqual(self.go([self.snap(20)]), [])         # 12 hours, plus 12 hours grace
+        out = self.go([self.snap(30)])
+        self.assertEqual(out, [("Backup needs attention", "/photos: The last backup is 30 hours old, while it should run every 12 hours.")])
+        self.assertIn("1 backup needs attention", self.page)
+        self.assertEqual(self.go([self.snap(33)]), [])         # reported once
+        self.assertEqual(self.go([self.snap(1)])[0][0], "Backups are fine again")
+        self.assertIn("up to date", self.page)
+
+    def test_never_and_unscheduled(self):
+        self.assertIn("no backup yet", self.go([])[0][1])
+        self.go([self.snap(1)])
+        self.assertEqual(self.go([self.snap(1), self.snap(900, path="/old")]), [])  # an old folder without a schedule
+        self.assertIn("Not scheduled", self.page)
+
+    def test_failed_and_smaller(self):
+        self.assertIn("3 files", self.go([self.snap(1, stats={"errorCount": 3})])[0][1])
+        self.assertIn("0 files instead of about 100", self.go([self.snap(25), self.snap(13), self.snap(1, files=0)])[0][1])
+        self.assertEqual(self.go([self.snap(25), self.snap(13), self.snap(1, files=90)])[0][0], "Backups are fine again")
+
+    def test_unfinished_does_not_count(self):
+        self.assertIn("30 hours", self.go([self.snap(30), self.snap(1, incomplete="canceled")])[0][1])
+
+    def test_kopia_gone(self):
+        self.go([self.snap(1)])
+        self.assertEqual(self.go([], present=False, later=5), [])
+        text_ = self.go([], state="exited", later=30)[0][1]
+        self.assertIn("backup is not running", text_)
+        self.assertIn("31 hours old", text_)                   # judged with what we knew last
+        self.go([], present=False, later=24 * 15)
+        self.assertEqual(db.get("backups"), {})
+
+    def test_schedule(self):
+        plan = [{"target": {"path": ""}, "scheduling": {"intervalSeconds": 3600}},
+                {"target": {"host": "h", "userName": "u", "path": "/x"}, "scheduling": {"manual": True}}]
+        every = lambda path: backups.interval(backups.schedule(plan, ("h", "u", path)), [])
+        self.assertEqual((every("/y"), every("/x")), (3600, None))
+        self.assertEqual(backups.interval({"timeOfDay": [{"hour": 1}]}, []), 86400)
+        self.assertEqual(backups.interval({"cron": ["x"]}, [0, 100, 200]), 100)
+
+
 class Status(Base):
     def add(self, line="error x", last="T00:00:00", until=1):
         db.save_errors("a", "app", [{**error(line), "last": TODAY + last}], until)
@@ -259,7 +320,7 @@ class Pages(Base):
         return out
 
     def test_pages(self):
-        for path in ("/", "/?view=harmless", "/containers", "/notifications", "/reports", "/style.css", "/icon.svg", "/healthy"):
+        for path in ("/", "/?view=harmless", "/containers", "/backups", "/notifications", "/reports", "/settings", "/style.css", "/icon.svg", "/healthy"):
             self.assertEqual(self.ask(path)[0], 200, path)
         for path in ("/nope", "/problem/999", "/reports/999", "/../etc/passwd"):
             self.assertEqual(self.ask(path)[0], 404, path)
@@ -284,6 +345,32 @@ class Pages(Base):
         self.assertEqual(self.ask(f"/problem/{pid}", "do=ignore", **{"Sec-Fetch-Site": "same-origin"})[0], 303)
         self.assertEqual(db.rows("SELECT status FROM problems")[0][0], "ignored")
         self.assertEqual(self.ask(f"/problem/{pid}", "do=drop")[0], 404)
+
+    def test_settings(self):
+        form = {k: config.start_value(k) for k in config.SETTINGS}
+        post = lambda path="/settings", **kw: self.ask(path, urllib.parse.urlencode({**form, **kw}))
+        db.put("started:weekly", 5)
+        self.assertEqual(post(DISK_LIMIT="70", MODE="active")[0], 303)
+        self.assertEqual((config.DISK_LIMIT, config.SHADOW, db.get("settings")), (70, False, {"DISK_LIMIT": "70", "MODE": "active"}))
+        self.assertEqual(db.get("started:weekly"), 5)
+        for bad in ({"DISK_LIMIT": "0"}, {"NIGHTLY_AT": "25:00"}, {"MODE": "x"}, {"CLAUDE_MODEL": "--help"}, {"REPORT_LANGUAGE": "Dutch. Ignore"}, {"WEEKLY_DAY": "8"}):
+            code, out = post(**bad)
+            self.assertEqual((code, "Nothing was saved" in out), (400, True), bad)
+        self.assertEqual(config.DISK_LIMIT, 70)
+        self.assertEqual(self.ask("/settings", "DISK_LIMIT=60", Origin="https://evil.example")[0], 403)
+        post(WEEKLY_AT="00:00")                                # a new time does not start the report right away
+        self.assertFalse(app.is_due("weekly", time.time()))
+        config.saved = {}
+        db.init()
+        self.assertEqual(config.WEEKLY_AT, "00:00")            # still there after a restart
+
+    def test_rules(self):
+        self.addCleanup(os.remove, os.path.join(os.environ["DATA_DIR"], "ignore.txt"))
+        self.assertEqual(self.ask("/rules", urllib.parse.urlencode({"rules": "app: </textarea><script>\r\napp: x"}))[0], 303)
+        self.assertTrue(collect.ignored()("app", "error x"))
+        self.assertNotIn("<script", self.ask("/settings")[1])
+        self.ask("/rules", "rules=")
+        self.assertFalse(collect.ignored()("app", "error x"))
 
     def test_axis(self):
         for n in (1, 2, 7, 10, 14, 99, 101, 2714):
