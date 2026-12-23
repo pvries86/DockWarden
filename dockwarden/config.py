@@ -138,7 +138,8 @@ def __getattr__(name):
         return __getattr__("MODE") == "shadow"
     if name not in SETTINGS:
         raise AttributeError(name)
-    return SETTINGS[name][1](saved.get(name, start_value(name)))
+    value, parse = saved.get(name, start_value(name)), SETTINGS[name][1]
+    return value if hasattr(parse, "secret") else parse(value)  # a wrong token should not stop everything else
 
 
 def check():

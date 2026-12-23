@@ -397,6 +397,9 @@ class Pages(Base):
             self.assertNotIn(token, self.ask("/test-claude", "")[1])
             self.assertEqual(run.call_args.kwargs["env"]["ANTHROPIC_API_KEY"], token)
             self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", run.call_args.kwargs["env"])
+        with mock.patch.dict(os.environ, {"NTFY_TOKEN": "x y"}):
+            config.check()                                     # a wrong token in .env does not stop the rest
+            self.assertEqual(self.ask("/settings")[0], 200)
         post(NTFY_TOPIC="none", CLAUDE_TOKEN="none")
         self.assertEqual((config.NTFY_TOPIC, claude.available()), ("", False))
 
