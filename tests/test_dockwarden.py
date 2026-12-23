@@ -336,7 +336,7 @@ class Pages(Base):
         return out
 
     def test_pages(self):
-        for path in ("/", "/?view=harmless", "/containers", "/backups", "/notifications", "/reports", "/settings", "/style.css", "/icon.svg", "/healthy"):
+        for path in ("/", "/?view=harmless", "/containers", "/backups", "/notifications", "/reports", "/settings", "/settings.js", "/style.css", "/icon.svg", "/healthy"):
             self.assertEqual(self.ask(path)[0], 200, path)
         for path in ("/nope", "/problem/999", "/reports/999", "/../etc/passwd"):
             self.assertEqual(self.ask(path)[0], 404, path)
@@ -380,6 +380,15 @@ class Pages(Base):
         db.init()
         self.assertEqual(config.WEEKLY_AT, "00:00")            # still there after a restart
 
+    def test_one_setting_at_a_time(self):
+        live = lambda path="/settings", **kw: json.loads(self.ask(path, urllib.parse.urlencode(kw), Accept="application/json")[1])["error"]
+        self.assertEqual((live(DISK_LIMIT="70"), live(NTFY_TOPIC="abc"), live(WEEKLY_DAY="3")), ("", "", ""))
+        self.assertEqual((config.DISK_LIMIT, config.NTFY_TOPIC, config.WEEKLY_DAY, config.SHADOW), (70, "abc", "3", True))
+        self.assertIn("whole number", live(DISK_LIMIT="7"))
+        self.assertEqual(config.DISK_LIMIT, 70)
+        self.addCleanup(os.remove, os.path.join(os.environ["DATA_DIR"], "ignore.txt"))
+        self.assertEqual((live("/rules", rules="app: x"), collect.ignore_rules()), ("", "app: x"))
+
     def test_secrets_are_not_shown(self):
         form = {k: "" if hasattr(s[1], "secret") else config.start_value(k) for k, s in config.SETTINGS.items()}
         post = lambda **kw: self.ask("/settings", urllib.parse.urlencode({**form, **kw}))
@@ -407,7 +416,7 @@ class Pages(Base):
         self.addCleanup(os.remove, os.path.join(os.environ["DATA_DIR"], "ignore.txt"))
         self.assertEqual(self.ask("/rules", urllib.parse.urlencode({"rules": "app: </textarea><script>\r\napp: x"}))[0], 303)
         self.assertTrue(collect.ignored()("app", "error x"))
-        self.assertNotIn("<script", self.ask("/settings")[1])
+        self.assertEqual(self.ask("/settings")[1].count("<script"), 1)  # only our own
         self.ask("/rules", "rules=")
         self.assertFalse(collect.ignored()("app", "error x"))
 

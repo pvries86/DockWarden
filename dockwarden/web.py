@@ -1,5 +1,5 @@
-"""The web interface: plain HTML without JavaScript. There is no login, so put it behind a proxy that has one."""
-import datetime as dt, http.server, json, os, re, time, urllib.parse
+"""The web interface: plain HTML; only the settings page has a little JavaScript. There is no login, so put it behind a proxy that has one."""
+import datetime as dt, http.server, json, os, re, threading, time, urllib.parse
 from html import escape as h
 from . import backups, claude, collect, config, crash, db, notify
 
@@ -16,6 +16,8 @@ DONE = {"resolve": "Resolved. If it happens again, it is judged and reported aga
         "claude": "Claude answered, so the token works."}
 ICONS = {"action": '<path d="M8 1.5 15 14H1z"/><path class="k" d="M8 6v4M8 11.6v.4"/>', "watch": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="M8 4.5V8l2.5 1.5"/>'}
 STYLE = open(os.path.join(os.path.dirname(__file__), "style.css"), encoding="utf-8").read()
+SCRIPT = open(os.path.join(os.path.dirname(__file__), "settings.js"), encoding="utf-8").read()
+_saving = threading.Lock()
 
 
 def status():
@@ -317,7 +319,7 @@ def field(name, value, error):
     else:
         control = f'<input id="{name}" name="{name}" value="{h(value)}" {parse.html}{describe}{" aria-invalid=true" if error else ""}>'
     note = (f'<strong>{h(error)}</strong> ' if error else "") + h(hint)
-    return f'<div class="field"><label for="{name}">{h(label)}</label>{control}{f"""<small id="{name}-hint">{note}</small>""" if note else ""}</div>'
+    return f'<div class="field"><label for="{name}">{h(label)}</label><span class="ctl">{control}</span>{f"""<small id="{name}-hint">{note}</small>""" if note else ""}</div>'
 
 
 def settings(q, values=None, errors=None, notice=""):
@@ -331,23 +333,26 @@ def settings(q, values=None, errors=None, notice=""):
     missing = "".join(f"<p>{t}</p>" for ok, t in ((config.NTFY_TOPIC, "No topic for ntfy is filled in, so nothing can be sent."),
                                                   (claude.available(), "No token for Claude is filled in, so errors are counted but not judged.")) if not ok)
     wrong = f'<p class="warn">{icon("action")} Nothing was saved. Correct the {plural(len(errors), "field")} marked below.</p>' if errors else f'<p class="warn">{icon("action")} {h(notice)}</p>' if notice else ""
-    band = '<h1>Settings</h1><p class="facts">Changes apply right away, without a restart.</p>'
-    body = f"""{wrong}<form method="post" action="/settings" class="settings">{groups}
-<datalist id="models"><option value="haiku"><option value="sonnet"><option value="opus"></datalist><button>Save settings</button></form>
-<section><h2>Try it out</h2>{missing}<div class="tests">{tests}</div></section>
+    band = '<h1>Settings</h1><p class="facts">Every change is saved right away.</p>'
+    body = f"""{wrong}<form method="post" action="/settings" class="settings live">{groups}
+<datalist id="models"><option value="haiku"><option value="sonnet"><option value="opus"></datalist><noscript><button>Save settings</button></noscript></form>
+<section id="try"><h2>Try it out</h2>{missing}<div class="tests">{tests}</div></section>
 <section><h2>Errors to ignore</h2><p>One per line: <span class="log">container name: part of the error line</span>. The Ignore button of a problem is easier;
 use this for errors that keep changing.</p>
-<form method="post" action="/rules"><textarea name="rules" rows="6" maxlength="15000" aria-label="Errors to ignore" spellcheck="false">
-{h(collect.ignore_rules())}</textarea><button>Save rules</button></form></section>
-<section><h2>Set in .env</h2><p>Access to servers can only be changed there.</p><table class="small">{facts}</table></section>"""
+<form method="post" action="/rules" class="live rules"><span class="ctl"><textarea name="rules" rows="6" maxlength="15000" aria-label="Errors to ignore" spellcheck="false">
+{h(collect.ignore_rules())}</textarea></span><noscript><button>Save rules</button></noscript></form></section>
+<section><h2>Set in .env</h2><p>Access to servers can only be changed there.</p><table class="small">{facts}</table></section><script src="/settings.js"></script>"""
     return page("Settings", band, body, "Settings", q.get("done"))
 
 
 def save_settings(form):
-    """Returns the page to show if something is wrong, otherwise None."""
+    """Saves the settings in the form, one or more. Returns (values, errors); with an error nothing is saved."""
     values, errors = {}, {}
     for name, (_, parse, _, _) in config.SETTINGS.items():
-        values[name] = form.get(name, [""])[0].strip()
+        if name not in form:
+            values[name] = str(getattr(config, name))
+            continue
+        values[name] = form[name][0].strip()
         if hasattr(parse, "secret"):  # empty: keep, none: remove
             values[name] = getattr(config, name) if not values[name] else "" if values[name].lower() == "none" else values[name]
         try:
@@ -355,7 +360,7 @@ def save_settings(form):
         except ValueError as e:
             errors[name] = str(e)
     if errors:
-        return settings({}, values, errors)
+        return values, errors
     if values["NTFY_URL"] != config.NTFY_URL and not form.get("NTFY_TOKEN", [""])[0].strip():
         values["NTFY_TOKEN"] = ""  # never send the token to another server
     # a new time counts from the next moment on, otherwise a report could start right after saving
@@ -363,6 +368,7 @@ def save_settings(form):
         if any(values[n] != getattr(config, n) for n in names):
             db.put(f"started:{job}", time.time())
     db.save_settings(values)
+    return values, errors
 
 
 def notifications(q):
@@ -405,7 +411,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         b = body.encode()
         self.send_response(code)
         for k, v in {"Content-Type": kind, "Content-Length": len(b), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                     "Referrer-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; "
+                     "Referrer-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
                      "img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", **headers}.items():
             self.send_header(k, str(v))
         self.end_headers()
@@ -423,6 +429,8 @@ class Web(http.server.BaseHTTPRequestHandler):
                 return self.reply(200 if ok else 503, json.dumps(d), "application/json")
             if path == "/style.css":
                 return self.reply(200, STYLE, "text/css")
+            if path == "/settings.js":
+                return self.reply(200, SCRIPT, "text/javascript")
             if path == "/icon.svg":
                 return self.reply(200, LOGO, "image/svg+xml")
             pages = {"/": problems, "/containers": containers, "/backups": backup_page, "/notifications": notifications,
@@ -458,6 +466,7 @@ class Web(http.server.BaseHTTPRequestHandler):
             return self.reply(403, page("Refused", "<h1>Request refused</h1>", ""))
         form = urllib.parse.parse_qs(self.rfile.read(int(size)).decode(errors="replace"), keep_blank_values=True)
         action, m = form.get("do", [""])[0], re.fullmatch(r"/problem/(\d{1,12})", self.path)
+        live = self.headers.get("Accept") == "application/json"
         if self.path == "/review":
             db.put("started:review", 0)  # the scheduler picks it up; the daily limits still apply
             return self.reply(303, "", Location="/?view=unjudged&done=review")
@@ -465,11 +474,17 @@ class Web(http.server.BaseHTTPRequestHandler):
             db.put("started:backups", 0)
             return self.reply(303, "", Location="/backups?done=backups")
         if self.path == "/settings":
-            if wrong := save_settings(form):
-                return self.reply(400, wrong)
+            with _saving:
+                values, errors = save_settings(form)
+            if live:
+                return self.reply(200, json.dumps({"error": " ".join(errors.values())}), "application/json")
+            if errors:
+                return self.reply(400, settings({}, values, errors))
             return self.reply(303, "", Location="/settings?done=settings")
         if self.path == "/rules" and "rules" in form:
             collect.save_ignore_rules(form["rules"][0][:20000].replace("\r\n", "\n"))
+            if live:
+                return self.reply(200, '{"error": ""}', "application/json")
             return self.reply(303, "", Location="/settings?done=rules")
         if self.path == "/test" and config.NTFY_TOPIC:
             try:
