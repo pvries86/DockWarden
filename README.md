@@ -48,7 +48,7 @@ gives full access, so only use it within a network you trust or a VPN. If you on
 from `compose.yaml`.
 
 ### Versions
-`latest` is the last release, `0.1` stays within 0.1, and `edge` is the current state of the main branch.
+`latest` is the last release, `0.2` stays within 0.2, and `edge` is the current state of the main branch.
 
 ## Web interface
 Problems with an explanation, advice and the course over 30 days, plus containers, backups, notifications, weekly reports and settings.
