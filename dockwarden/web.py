@@ -10,10 +10,7 @@ EMPTY = {"action": "Nothing needs your attention.", "watch": "Nothing to keep an
 DONE = {"resolve": "Resolved. If it happens again, it is judged and reported again.", "ignore": "Ignored. You will not hear about this again.",
         "reopen": "Reopened.", "judge": "Claude judges this again within a minute, if the daily limit allows it.",
         "review": "New errors are judged within a minute, if the daily limit allows it."}
-ICONS = {"action": '<path d="M8 1.5 15 14H1z"/><path class="k" d="M8 6v4M8 11.6v.4"/>', "watch": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="M8 4.5V8l2.5 1.5"/>',
-         "harmless": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="m5 8 2.2 2.2L11 6"/>', "unjudged": '<circle class="o" cx="8" cy="8" r="6"/>',
-         "ignored": '<circle class="o" cx="8" cy="8" r="6"/><path class="l" d="M4 12 12 4"/>',
-         "resolved": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="m5 8 2.2 2.2L11 6"/>'}
+ICONS = {"action": '<path d="M8 1.5 15 14H1z"/><path class="k" d="M8 6v4M8 11.6v.4"/>', "watch": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="M8 4.5V8l2.5 1.5"/>'}
 STYLE = open(os.path.join(os.path.dirname(__file__), "style.css"), encoding="utf-8").read()
 
 
@@ -128,64 +125,97 @@ def url(**kw):
     return "/?" + urllib.parse.urlencode({k: v for k, v in kw.items() if v})
 
 
-def page(title, body, tab="", done=""):
+def page(title, band, body, tab="", done=""):
     tabs = "".join(f'<a href="{u}"{" aria-current=page" if t == tab else ""}>{t}</a>' for u, t in
                    (("/", "Problems"), ("/containers", "Containers"), ("/notifications", "Notifications"), ("/reports", "Reports")))
     note = f'<p class="done" role="status">{DONE[done]}</p>' if done in DONE else ""
-    shadow = '<p class="shadow"><b>Shadow mode.</b> Notifications are stored here, not sent.</p>' if config.SHADOW else ""
+    shadow = '<span class="shadow" title="Notifications are stored here, not sent">Shadow mode</span>' if config.SHADOW else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{h(title)} · DockWarden</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"></head><body>
-<header><a class="brand" href="/"><img src="/icon.svg" alt="" width="24" height="24">DockWarden</a><nav aria-label="Main">{tabs}</nav></header>
-<main>{shadow}{note}{body}</main></body></html>"""
+<header><div class="in"><div class="top"><a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">DockWarden</a>
+<nav aria-label="Main">{tabs}</nav>{shadow}</div>{band}</div></header><main class="in">{note}{body}</main></body></html>"""
 
 
 # ---------- pages
 
-def system():
-    _, d = status()
-    disks, items = db.get("disks", {}), []
-    for s, up in d["servers"].items():
-        full = disks.get(s)
-        disk = f'<meter min="0" max="100" value="{full}" aria-label="Disk of {h(s)}"></meter> disk {full}% full' if full is not None else "disk unknown"
-        items.append(f'<div><dt>{h(s)}<dd>{icon("harmless" if up else "action")} {"Connected" if up else "Not reachable"}<small>{disk}</small></div>')
-    c = d["claude_24h"]
-    items.append(f'<div><dt>Claude, last 24 hours<dd>{c["calls"]} of {c["limit"]} calls<small>{num(c["input_tokens"] + c["output_tokens"])} tokens</small></div>')
-    t = db.get("collected")
-    items.append(f'<div><dt>Logs read<dd>{ago(t) if t else "not yet"}<small>{"nightly check done" if d["nightly"] else "nightly check is overdue"}</small></div>')
-    return f'<dl class="system">{"".join(items)}</dl>'
+def yard(top):
+    """Every container as a block on the quay, per server. Those with a problem are lit."""
+    worst = {}
+    for p in top:
+        if p["view"] in ("action", "watch"):
+            worst.setdefault((p["server"], p["name"]), {"action": 0, "watch": 0})[p["view"]] += 1
+    known, disks, out = db.get("containers", {}), db.get("disks", {}), ""
+    for server in config.SERVERS:
+        blocks = ""
+        for name, (_, _, state) in sorted(known.get(server, {}).items(), key=lambda c: c[0].lower()):
+            w = worst.get((server, name), {"action": 0, "watch": 0})
+            view = next((v for v in ("action", "watch") if w[v]), "")
+            say = f'{name}: ' + (f'{w[view]} {"to fix" if view == "action" else "to watch"}' if view else state if state != "running" else "nothing to report")
+            blocks += (f'<a class="{view or ("off" if state != "running" else "")}" href="{h(url(container=server + "/" + name))}" '
+                       f'aria-label="{h(say)}" data-tip="{h(say)}">{"!" if view == "action" else ""}</a>')
+        full = disks.get(server)
+        facts = "Docker cannot be reached" if not crash.connected.get(server) else plural(len(known.get(server, {})), "container") + \
+            (f", disk {full}% full" if full is not None else "")
+        out += f'<section class="quay"><h2>{h(server)} <small>{facts}</small></h2><div class="blocks">{blocks}</div></section>'
+    return f"""<div class="yard">{out}</div>
+<p class="key"><span><i class="action">!</i> Needs action</span><span><i class="watch"></i> Keep an eye on</span><span><i></i> Fine</span><span><i class="off"></i> Not running</span></p>"""
+
+
+def entry(p):
+    week = sum(n for _, n in last_days(p["all_days"], 7))
+    more = f'<br>{plural(len(p["related"]), "related error")}' if p["related"] else ""
+    text = f'<a href="/problem/{p["id"]}">{h(p["summary"])}</a>' if p["summary"] else f'<a class="log" href="/problem/{p["id"]}">{h(p["line"][:160])}</a>'
+    advice = f'<p>{h(p["advice"])}</p>' if p["advice"] and p["view"] == "action" else ""
+    return (f'<li class="{p["view"]}"><div class="name">{h(p["name"])}<small>{h(p["server"])}, {ago(p["seen"])}</small></div>'
+            f'<div class="what">{text}{advice}</div><div class="size">{spark(p["all_days"])}<small><b>{num(week)}</b> in 7 days{more}</small></div></li>')
 
 
 def problems(q):
-    view = q.get("view") if q.get("view") in VIEWS else "action"
-    box = q.get("container", "")
-    everything = load()
-    if box:
-        everything = [p for p in everything if f"{p['server']}/{p['name']}" == box]
-    groups = {v: [p for p in everything if p["view"] == v] for v in VIEWS}
+    box, view, top = q.get("container", ""), q.get("view"), load()
+    mine = [p for p in top if not box or f"{p['server']}/{p['name']}" == box]
+    groups = {v: sorted((p for p in mine if p["view"] == v), key=lambda p: (p["seen"][:10], sum(p["all_days"].values())), reverse=True) for v in VIEWS}
     n, w = len(groups["action"]), len(groups["watch"])
-    head = f"{plural(n, 'problem')} need{'s' if n == 1 else ''} action" if n else "All quiet"
-    where = f' in {h(box)} <a href="{h(url(view=view))}">Show all containers</a>' if box else ""
-    tabs = "".join(f'<a href="{h(url(view=v, container=box))}"{" aria-current=page" if v == view else ""}>{t} <b>{len(groups[v])}</b></a>' for v, t in VIEWS.items())
-    rows = ""
-    for p in sorted(groups[view], key=lambda p: (p["seen"][:10], sum(p["all_days"].values())), reverse=True)[:300]:
-        week = sum(n for _, n in last_days(p["all_days"], 7))
-        more = f' · {plural(len(p["related"]), "related error")}' if p["related"] else ""
-        text = f'<a href="/problem/{p["id"]}">{h(p["summary"])}</a>' if p["summary"] else f'<a class="log" href="/problem/{p["id"]}">{h(p["line"][:160])}</a>'
-        rows += (f'<li>{icon(view)}<div class="what">{text}<small>{h(p["name"])} on {h(p["server"])}{more}</small></div>'
-                 f'{spark(p["all_days"])}<div class="count"><b>{num(week)}</b><small>in 7 days</small></div><div class="seen">{ago(p["seen"])}</div></li>')
-    waiting = '<form method="post" action="/review"><button>Judge new errors now</button></form>' if view == "unjudged" and groups[view] else ""
-    note = '<p class="hint">Errors that happened only once or twice are not judged, unless they look severe.</p>' if view == "unjudged" else ""
-    body = f"""<div class="title"><div><h1>{head}</h1><p>{plural(w, 'other')} to keep an eye on{where}</p></div>{waiting}</div>
-{'' if box else system()}<nav class="views" aria-label="Filter">{tabs}</nav>{note}
-{f'<ul class="problems">{rows}</ul>' if rows else f'<p class="empty">{EMPTY[view]}</p>'}"""
-    return page(head, body, "Problems", q.get("done"))
+    head = f"{plural(n, 'problem')} need{'s' if n == 1 else ''} action" if n else "All quiet on the dock"
+    if box:
+        head = box.partition("/")[2] or box
+    if view in VIEWS:
+        shown = [view]
+        head = f"{VIEWS[view]}: {head}" if box else VIEWS[view]
+    else:
+        shown = ["action", "watch"] if not box else [v for v in VIEWS if groups[v]] or ["action"]
+    _, d = status()
+    t, c = db.get("collected"), d["claude_24h"]
+    facts = (f'Logs read {ago(t) if t else "not yet"}. Nightly check {"done" if d["nightly"] else "overdue"}. '
+             f'Claude used {c["calls"]} of {c["limit"]} calls in 24 hours.')
+    if box:
+        facts = f'On {h(box.partition("/")[0])}. <a href="/">Back to all containers</a>'
+        if link := dozzle(*box.split("/", 1)) if "/" in box else None:
+            facts += f' <a href="{h(link)}">Open in Dozzle</a>'
+    elif view in VIEWS:
+        facts = '<a href="/">Back to the dock</a>'
+    band = f'<h1>{h(head)}</h1><p class="facts">{facts}</p>' + ("" if box or view in VIEWS else yard(top))
+    body = ""
+    for v in shown:
+        items = groups[v]
+        if v == "unjudged" and items:
+            extra = '<p class="hint">Errors that happened only once or twice are not judged, unless they look severe.</p>'
+            extra += '<form method="post" action="/review"><button>Judge new errors now</button></form>' if not box else ""
+        else:
+            extra = ""
+        rows = "".join(entry(p) for p in items[:300])
+        title = f'<h2>{VIEWS[v]} <b>{len(items)}</b></h2>' if view not in VIEWS else ""
+        body += f'<section class="book">{title}{extra}{f"<ul>{rows}</ul>" if rows else f"""<p class="empty">{EMPTY[v]}</p>"""}</section>'
+    if not box:
+        rest = "".join(f'<a href="{h(url(view=v))}"{" aria-current=page" if v == view else ""}><b>{len(groups[v])}</b> {t}</a>' for v, t in VIEWS.items() if v not in shown)
+        body += f'<nav class="rest" aria-label="Other errors">{rest}</nav>'
+    return page(head, band, body, "Problems", q.get("done"))
 
 
 def problem(pid, q):
     p = next((p for p in load() if p["id"] == pid or any(r["id"] == pid for r in p["related"])), None)
     if not p:
         return None
-    view, acts = p["view"], []
+    view = p["view"]
     if p["status"] == "open":
         acts = [button(p["id"], "resolve", "Mark as resolved", "main"), button(p["id"], "ignore", "Ignore"), button(p["id"], "judge", "Judge again")]
     else:
@@ -193,19 +223,17 @@ def problem(pid, q):
     if link := dozzle(p["server"], p["name"]):
         acts.append(f'<a class="button" href="{h(link)}">Open in Dozzle</a>')
     total = p["total"] + sum(r["total"] for r in p["related"])
-    lines = "".join(f'<li><a class="log" id="p{r["id"]}">{h(r["line"])}</a><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}</small></li>' for r in
+    lines = "".join(f'<li><span class="log">{h(r["line"])}</span><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}</small></li>' for r in
                     sorted(p["related"], key=lambda r: -r["total"]))
     judged = f'Judged by Claude {ago(p["judged_at"])}. It can be wrong: check the log line.' if p["judged_at"] and p["verdict"] else "Not judged by Claude yet."
     first = min([p["first_seen"]] + [r["first_seen"] for r in p["related"]])
-    body = f"""<p class="crumb"><a href="{h(url(view=view))}">{VIEWS[view]}</a></p>
-<div class="title"><div><h1>{h(p["summary"] or "Error in " + p["name"])}</h1>
-<p>{icon(view)} {VIEWS[view]} · <a href="{h(url(view=view, container=p["server"] + "/" + p["name"]))}">{h(p["name"])} on {h(p["server"])}</a></p></div></div>
-{f'<section class="advice"><h2>Advice</h2><p>{h(p["advice"])}</p></section>' if p["advice"] else ''}
-<div class="acts">{"".join(acts)}</div><p class="hint">{judged}</p>
-<section><h2>Errors per day</h2><p>{plural(total, "time")} since {dt.date.fromisoformat(first):%-d %b %Y}, last {ago(p["seen"])}</p>{chart(p["all_days"])}</section>
+    band = f"""<p class="facts"><span class="tag {view}">{VIEWS[view]}</span> <a href="{h(url(container=p["server"] + "/" + p["name"]))}">{h(p["name"])}</a> on {h(p["server"])}</p>
+<h1 class="long">{h(p["summary"] or "Error in " + p["name"])}</h1>{f'<p class="advice">{h(p["advice"])}</p>' if p["advice"] else ''}<div class="acts">{"".join(acts)}</div>"""
+    body = f"""<p class="hint">{judged}</p>
 <section><h2>Log line</h2><pre>{h(p["line"])}{chr(10) + h(p["next"]) if p["next"] else ""}</pre></section>
-{f'<section><h2>Related errors</h2><p>Claude thinks these have the same cause.</p><ul class="related">{lines}</ul></section>' if lines else ''}"""
-    return page(p["summary"] or p["name"], body, "Problems", q.get("done"))
+<section><h2>Errors per day</h2><p>{plural(total, "time")} since {dt.date.fromisoformat(first):%-d %b %Y}, last {ago(p["seen"])}</p>{chart(p["all_days"])}</section>
+{f'<section><h2>Related errors</h2><p>Claude thinks these have the same cause.</p><ul class="plain">{lines}</ul></section>' if lines else ''}"""
+    return page(p["summary"] or p["name"], band, body, "Problems", q.get("done"))
 
 
 def containers(q):
@@ -223,31 +251,31 @@ def containers(q):
                                                                                  -stats.get(c[:2], none)["week"], c[1])):
         s = stats.get((server, name), none)
         view = next((v for v in ("action", "watch") if s[v]), None)
-        link = f'<a href="{h(url(view=view or "harmless", container=server + "/" + name))}">{h(name)}</a>' if s["week"] or view else h(name)
+        link = f'<a href="{h(url(container=server + "/" + name))}">{h(name)}</a>'
         what = f'{icon(view)} {" · ".join(t for t in (f"{s["action"]} to fix" if s["action"] else "", f"{s["watch"]} to watch" if s["watch"] else "") if t)}' if view else "–"
         log = dozzle(server, name)
         rows += (f'<tr><td>{link}<small>{h(server)}</small><td>{h(state)}<td>{what}<td class=n>{num(s["week"])}<td class=n>{restarts}'
                  f'<td>{f"""<a href="{h(log)}" aria-label="Log of {h(name)} in Dozzle">Log</a>""" if log else ""}')
-    body = f"""<div class="title"><div><h1>{plural(len(everything), "container")}</h1><p>On {plural(len(known), "server")}, those with problems first</p></div></div>
-<div class="wide"><table><tr><th>Container<th>State<th>Problems<th class=n>Errors in 7 days<th class=n>Restarts<th>{rows}</table></div>"""
-    return page("Containers", body, "Containers")
+    band = f'<h1>{plural(len(everything), "container")}</h1><p class="facts">On {plural(len(known), "server")}, those with problems first.</p>'
+    body = f"""<div class="wide"><table><tr><th>Container<th>State<th>Problems<th class=n>Errors in 7 days<th class=n>Restarts<th>{rows}</table></div>"""
+    return page("Containers", band, body, "Containers")
 
 
 def notifications(q):
     label = {"sent": "Sent", "shadow": "Not sent, shadow mode", "ntfy not configured": "Not sent, ntfy is not set up"}
     rows = "".join(f'<li><h2>{h(r["title"])}</h2><small>{when(r["time"])} · {h(label.get(r["result"], r["result"]))}</small><p>{h(r["body"])}</p></li>'
                    for r in db.rows("SELECT * FROM notifications ORDER BY id DESC LIMIT 100"))
-    body = f'<div class="title"><div><h1>Notifications</h1><p>The last 100, newest first</p></div></div>' + \
-           (f'<ul class="cards">{rows}</ul>' if rows else '<p class="empty">No notifications yet.</p>')
-    return page("Notifications", body, "Notifications")
+    band = '<h1>Notifications</h1><p class="facts">The last 100, newest first.</p>'
+    body = f'<ul class="plain said">{rows}</ul>' if rows else '<p class="empty">No notifications yet.</p>'
+    return page("Notifications", band, body, "Notifications")
 
 
 def reports(q):
     rows = "".join(f'<li><a href="/reports/{r["id"]}">Week up to {r["day"]}</a><small>{when(r["time"])}</small></li>'
                    for r in db.rows("SELECT id, day, time FROM reports ORDER BY id DESC"))
-    body = '<div class="title"><div><h1>Weekly reports</h1><p>Written by Claude from all errors of the week</p></div></div>' + \
-           (f'<ul class="list">{rows}</ul>' if rows else '<p class="empty">The first report appears after the first full week.</p>')
-    return page("Reports", body, "Reports")
+    band = '<h1>Weekly reports</h1><p class="facts">Written by Claude from all errors of the week.</p>'
+    body = f'<ul class="plain">{rows}</ul>' if rows else '<p class="empty">The first report appears after the first full week.</p>'
+    return page("Reports", band, body, "Reports")
 
 
 def report(rid):
@@ -255,13 +283,14 @@ def report(rid):
     if not r:
         return None
     parts = re.split(r"^## (.+)$", r[0]["body"].partition("\n")[2], flags=re.M)
-    body = f'<p class="crumb"><a href="/reports">Weekly reports</a></p><div class="title"><h1>Week up to {r[0]["day"]}</h1></div><p class="text">{h(parts[0].strip())}</p>'
+    band = f'<h1>Week up to {r[0]["day"]}</h1><p class="facts"><a href="/reports">Back to all reports</a></p>'
+    body = f'<p class="text">{h(parts[0].strip())}</p>'
     for head, text in zip(parts[1::2], parts[2::2]):
         if head == "All errors":
             body += f'<details><summary>{head}</summary><pre>{h(text.strip())}</pre></details>'
         else:
             body += f'<section><h2>{h(head)}</h2><p class="text">{h(text.strip())}</p></section>'
-    return page("Weekly report", body, "Reports")
+    return page("Weekly report", band, body, "Reports")
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -303,10 +332,10 @@ class Web(http.server.BaseHTTPRequestHandler):
                 out = None
         except Exception as e:
             print(f"web: {path} failed: {type(e).__name__} {e}", flush=True)
-            return self.reply(500, page("Error", "<h1>This page could not be shown</h1><p>See the log of dockwarden.</p>"))
+            return self.reply(500, page("Error", "<h1>This page could not be shown</h1>", "<p>See the log of dockwarden.</p>"))
         if out:
             return self.reply(200, out)
-        self.reply(404, page("Not found", '<h1>This page does not exist</h1><p>It may have been cleaned up. <a href="/">Go to the problems</a></p>'))
+        self.reply(404, page("Not found", '<h1>This page does not exist</h1>', '<p>It may have been cleaned up. <a href="/">Go to the problems</a></p>'))
 
     do_HEAD = do_GET
 
@@ -321,7 +350,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         size = self.headers.get("Content-Length", "")
         if not self.same_site() or not size.isdigit() or int(size) > 1000:
             self.close_connection = True
-            return self.reply(403, page("Refused", "<h1>Request refused</h1>"))
+            return self.reply(403, page("Refused", "<h1>Request refused</h1>", ""))
         form = urllib.parse.parse_qs(self.rfile.read(int(size)).decode(errors="replace"))
         action, m = form.get("do", [""])[0], re.fullmatch(r"/problem/(\d{1,12})", self.path)
         if self.path == "/review":
@@ -331,13 +360,13 @@ class Web(http.server.BaseHTTPRequestHandler):
             if action == "judge":
                 db.put("started:review", 0)
             return self.reply(303, "", Location=f"/problem/{m[1]}?done={action}")
-        self.reply(404, page("Not found", "<h1>This problem does not exist</h1>"))
+        self.reply(404, page("Not found", "<h1>This problem does not exist</h1>", ""))
 
     def log_message(self, *a):
         pass
 
 
 # a stack of containers, of which one is lit
-LOGO = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#16323d"/>
-<g fill="#6f97a5"><rect x="4" y="14" width="7" height="5" rx="1"/><rect x="13" y="14" width="7" height="5" rx="1"/></g>
+LOGO = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#0c2029"/>
+<g fill="#5f8b9b"><rect x="4" y="14" width="7" height="5" rx="1"/><rect x="13" y="14" width="7" height="5" rx="1"/></g>
 <rect x="8.5" y="6" width="7" height="6" rx="1" fill="#fbb315"/></svg>"""
