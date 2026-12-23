@@ -31,6 +31,9 @@ def clean(t, secrets=()):
     return re.sub(r"\b(?=[A-Za-z0-9+_-]*\d)(?=[A-Za-z0-9+_-]*[A-Za-z])[A-Za-z0-9+_-]{32,}\b", "<hidden>", t)
 
 
+KEEP_TIMES = 20  # of every error the latest times are kept
+
+
 def group(lines, secrets=()):
     """Counts error lines per day and pattern, with the first line below it: that often holds the cause."""
     groups, total, open_ = {}, 0, None
@@ -50,9 +53,11 @@ def group(lines, secrets=()):
             open_ = groups[raw_key] = {"day": time[:10], "count": 0, "line": line, "next": "", "pattern": pattern(line)}
         groups[raw_key]["count"] += 1
         groups[raw_key]["last"] = time[:19]
+        groups[raw_key]["times"] = (groups[raw_key].get("times", []) + [time[:19]])[-KEEP_TIMES:]
     merged = {}
     for g in groups.values():
         if (m := merged.setdefault((g["day"], g["pattern"]), g)) is not g:
             m["count"] += g["count"]
             m["last"] = max(m["last"], g["last"])
+            m["times"] = sorted(m["times"] + g["times"])[-KEEP_TIMES:]
     return total, list(merged.values())

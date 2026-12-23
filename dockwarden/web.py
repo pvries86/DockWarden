@@ -1,7 +1,7 @@
 """The web interface: plain HTML; only the settings page has a little JavaScript. There is no login, so put it behind a proxy that has one."""
 import datetime as dt, http.server, json, os, re, threading, time, urllib.parse
 from html import escape as h
-from . import backups, claude, collect, config, crash, db, notify
+from . import backups, claude, collect, config, crash, db, notify, text
 
 VIEWS = {"action": "Needs action", "watch": "Keep an eye on", "unjudged": "Not judged", "harmless": "Harmless",
          "off": "Container is stopped", "ignored": "Ignored", "resolved": "Resolved"}
@@ -93,6 +93,13 @@ def when(t):
     return dt.datetime.fromtimestamp(t).strftime("%-d %b %Y, %H:%M")
 
 
+def clock(t, form="%-d %b, %H:%M"):
+    """A UTC time as text, in local time. Of old problems only the day is known."""
+    if len(t) == 10:
+        return f"{dt.date.fromisoformat(t):%-d %b}"
+    return dt.datetime.fromisoformat(t).replace(tzinfo=dt.timezone.utc).astimezone().strftime(form)
+
+
 def spark(days):
     data = last_days(days, 14)
     top = max(n for _, n in data) or 1
@@ -174,7 +181,7 @@ def entry(p):
     more = f'<br>{plural(len(p["related"]), "related error")}' if p["related"] else ""
     text = f'<a href="/problem/{p["id"]}">{h(p["summary"])}</a>' if p["summary"] else f'<a class="log" href="/problem/{p["id"]}">{h(p["line"][:160])}</a>'
     advice = f'<p>{h(p["advice"])}</p>' if p["advice"] and p["view"] == "action" else ""
-    return (f'<li class="{p["view"]}"><div class="name">{h(p["name"])}<small>{h(p["server"])}, {ago(p["seen"])}</small></div>'
+    return (f'<li class="{p["view"]}"><div class="name">{h(p["name"])}<small>{h(p["server"])}, {ago(p["seen"])}</small><small>{clock(p["seen"])}</small></div>'
             f'<div class="what">{text}{advice}</div><div class="size">{spark(p["all_days"])}<small><b>{num(week)}</b> in 7 days{more}</small></div></li>')
 
 
@@ -236,15 +243,19 @@ def problem(pid, q):
     if link := dozzle(p["server"], p["name"]):
         acts.append(f'<a class="button" href="{h(link)}" target="_blank" rel="noopener">Open in Dozzle</a>')
     total = p["total"] + sum(r["total"] for r in p["related"])
-    lines = "".join(f'<li><span class="log">{h(r["line"])}</span><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}</small></li>' for r in
+    lines = "".join(f'<li><span class="log">{h(r["line"])}</span><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}, {clock(r["last_at"] or r["last_seen"])}</small></li>' for r in
                     sorted(p["related"], key=lambda r: -r["total"]))
     judged = f'Judged by Claude {ago(p["judged_at"])}. It can be wrong: check the log line.' if p["judged_at"] and p["verdict"] else "Not judged by Claude yet."
+    times = sorted((t for r in [p, *p["related"]] for t in json.loads(r["times"] or "[]")), reverse=True)[:text.KEEP_TIMES]
+    latest = "".join(f"<li>{clock(t, '%a %-d %b, %H:%M:%S')}</li>" for t in times)
+    latest = latest and f'<section><h2>Latest times</h2><ul class="times">{latest}</ul></section>'
     first = min([p["first_seen"]] + [r["first_seen"] for r in p["related"]])
     band = f"""<p class="facts"><span class="tag {view}">{VIEWS[view]}</span> <a href="{h(url(container=p["server"] + "/" + p["name"]))}">{h(p["name"])}</a> on {h(p["server"])}</p>
 <h1 class="long">{h(p["summary"] or "Error in " + p["name"])}</h1>{f'<p class="advice">{h(p["advice"])}</p>' if p["advice"] else ''}<div class="acts">{"".join(acts)}</div>"""
     body = f"""<p class="hint">{judged}</p>
 <section><h2>Log line</h2><pre>{h(p["line"])}{chr(10) + h(p["next"]) if p["next"] else ""}</pre></section>
-<section><h2>Errors per day</h2><p>{plural(total, "time")} since {dt.date.fromisoformat(first):%-d %b %Y}, last {ago(p["seen"])}</p>{chart(p["all_days"])}</section>
+<section><h2>Errors per day</h2><p>{plural(total, "time")} since {dt.date.fromisoformat(first):%-d %b %Y}, last {ago(p["seen"])}, {clock(p["seen"])}</p>{chart(p["all_days"])}</section>
+{latest}
 {f'<section><h2>Related errors</h2><p>Claude thinks these have the same cause.</p><ul class="plain">{lines}</ul></section>' if lines else ''}"""
     return page(p["summary"] or p["name"], band, body, "Problems", q.get("done"))
 

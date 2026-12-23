@@ -57,12 +57,12 @@ def run():
     except claude.Budget as e:
         return print(f"review: {len(items)} waiting, {e}", flush=True)
     listing = "\n".join(json.dumps({"id": p["id"], "container": p["name"], "times": p["total"], "days": p["days"],
-                                    "first_seen": p["first_seen"], "line": p["line"], **({"next_line": p["next"]} if p["next"] else {}),
+                                    "first_seen": p["first_seen"], "latest_utc": json.loads(p["times"] or "[]")[-5:], "line": p["line"], **({"next_line": p["next"]} if p["next"] else {}),
                                     **({"note": "much more often than before"} if p["verdict"] else {})}, ensure_ascii=False) for p in items)
     known = "\n".join(json.dumps({"id": p["id"], "container": p["name"], "verdict": p["verdict"], "summary": p["summary"]}, ensure_ascii=False)
                       for p in db.rows("SELECT * FROM problems WHERE verdict IN ('action','watch') AND status='open' AND same_as IS NULL "
                                        "AND last_seen >= date('now','-14 days') ORDER BY verdict, total DESC LIMIT 40"))
-    answer = claude.ask_json("review", f"<known_problems>\n{known or '(none)'}\n</known_problems>\n<errors>\n{listing}\n</errors>", system())
+    answer = claude.ask_json("review", f"It is now {time.strftime('%Y-%m-%dT%H:%M', time.gmtime())} UTC.\n<known_problems>\n{known or '(none)'}\n</known_problems>\n<errors>\n{listing}\n</errors>", system())
     now, verdicts, alerts, tally = int(time.time()), {}, [], {}
     for v in answer.get("items") or []:
         if isinstance(v, dict) and v.get("verdict") in ("action", "watch", "harmless"):

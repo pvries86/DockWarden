@@ -178,6 +178,21 @@ class Review(Base):
             db.save_errors("a", i, [error("FATAL " + i, 1)], 3)
         self.assertEqual([review.urgent() for _ in range(6)], [True] * 4 + [False] * 2)  # five a day
 
+    def test_times(self):
+        lines = [f"2026-01-0{d}T10:00:{s:02d}.5Z error x" for d in (1, 2) for s in range(15)]
+        db.save_errors("a", "app", text.group(lines[:15])[1], 1)
+        db.save_errors("a", "app", text.group(lines[15:])[1], 2)
+        p = web.load()[0]
+        times = json.loads(p["times"])
+        self.assertEqual((len(times), times[0], times[-1]), (20, "2026-01-01T10:00:10", "2026-01-02T10:00:14"))
+        shown = web.problem(p["id"], {})
+        self.assertIn("Latest times", shown)
+        self.assertIn(web.clock("2026-01-02T10:00:14", "%a %-d %b, %H:%M:%S"), shown)
+        with db.connect() as c:                                # from before times were kept
+            c.execute("UPDATE problems SET times=NULL, last_at=NULL")
+        self.assertNotIn("Latest times", web.problem(p["id"], {}))
+        self.assertIn("2 Jan", web.problems({}) + web.problem(p["id"], {}))
+
     def test_much_worse(self):
         db.save_errors("a", "app", [error()], 1)
         self.assertEqual(self.go("harmless"), (1, []))
@@ -349,7 +364,7 @@ class Status(Base):
 
     def test_old_database(self):
         with db.connect() as c:
-            for column in ("status", "resolved_at", "last_at"):
+            for column in ("status", "resolved_at", "last_at", "times"):
                 c.execute(f"ALTER TABLE problems DROP COLUMN {column}")
             c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total) VALUES('a','old','p','l','',?,?,5)", (TODAY, TODAY))
         db.init()

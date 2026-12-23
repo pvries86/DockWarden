@@ -1,5 +1,5 @@
 import contextlib, json, os, sqlite3, time
-from . import config
+from . import config, text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS problems(id INTEGER PRIMARY KEY, server TEXT, name TEXT, pattern TEXT, line TEXT, next TEXT,
@@ -35,7 +35,7 @@ def init():
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
         have = {r["name"] for r in c.execute("PRAGMA table_info(problems)")}
-        for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT")):
+        for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT"), ("times", "TEXT")):
             if column not in have:
                 c.execute(f"ALTER TABLE problems ADD COLUMN {column} {kind}")
     config.saved = get("settings", {})
@@ -71,7 +71,7 @@ def save_errors(server, name, errors, until):
     """Errors and the point up to which we have read are saved together, so nothing is counted twice or lost."""
     with connect() as c:
         for e in errors:
-            old = c.execute("SELECT id, last_seen, verdict, status, resolved_at FROM problems WHERE server=? AND name=? AND pattern=?",
+            old = c.execute("SELECT id, last_seen, verdict, status, resolved_at, times FROM problems WHERE server=? AND name=? AND pattern=?",
                             (server, name, e["pattern"])).fetchone()
             if old:
                 pid = old["id"]
@@ -86,6 +86,8 @@ def save_errors(server, name, errors, until):
             else:
                 pid = c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total,last_at) VALUES(?,?,?,?,?,?,?,?,?)",
                                 (server, name, e["pattern"], e["line"], e["next"], e["day"], e["day"], e["count"], e["last"])).lastrowid
+            times = sorted((json.loads(old["times"] or "[]") if old else []) + e.get("times", [e["last"]]))[-text.KEEP_TIMES:]
+            c.execute("UPDATE problems SET times=? WHERE id=?", (json.dumps(times), pid))
             c.execute("INSERT INTO counts VALUES(?,?,?) ON CONFLICT DO UPDATE SET count=count+excluded.count", (pid, e["day"], e["count"]))
         _put(c, f"read:{server}/{name}", until)
 
