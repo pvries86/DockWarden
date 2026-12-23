@@ -180,6 +180,8 @@ def problems(q):
     groups = {v: sorted((p for p in mine if p["view"] == v), key=lambda p: (p["seen"][:10], sum(p["all_days"].values())), reverse=True) for v in VIEWS}
     n, w = len(groups["action"]), len(groups["watch"])
     head = f"{plural(n, 'problem')} need{'s' if n == 1 else ''} action" if n else "All quiet on the dock"
+    if not n and groups["unjudged"] and not claude.available():
+        head = f"{plural(len(groups['unjudged']), 'error')} found, not judged"
     if box:
         head = box.partition("/")[2] or box
     if view in VIEWS:

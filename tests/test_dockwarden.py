@@ -174,6 +174,8 @@ class Review(Base):
             with mock.patch.object(crash, "gather", return_value=({"status_now": "running"}, "", set())):
                 crash.handle("a", "1", "app", "crash", "code 1")
         self.assertIn("error x", page)
+        self.assertNotIn("All quiet", page)
+        self.assertIn("1 error found, not judged", page)
         self.assertIn("Claude is not set up", page)
         sent = self.sent()
         self.assertEqual(len(sent), 1)
