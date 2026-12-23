@@ -352,6 +352,14 @@ class Pages(Base):
             for bad in ("<script", "<img src=x", "<b>x"):
                 self.assertNotIn(bad, out, path)
 
+    def test_dozzle_opens_in_a_new_tab(self):
+        db.save_errors("a", "app", [error()], 1)
+        db.put("containers", {"a": {"app": ["abc", 0, "running"]}})
+        pid = db.rows("SELECT id FROM problems")[0]["id"]
+        with mock.patch.object(config, "DOZZLE_URL", "https://dozzle.example"):
+            for path in (f"/problem/{pid}", "/?container=a/app", "/containers"):
+                self.assertIn('href="https://dozzle.example/container/abc" target="_blank"', self.ask(path)[1], path)
+
     def test_actions(self):
         db.save_errors("a", "app", [error()], 1)
         pid = db.rows("SELECT id FROM problems")[0]["id"]

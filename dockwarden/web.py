@@ -200,7 +200,7 @@ def problems(q):
     if box:
         facts = f'On {h(box.partition("/")[0])}. <a href="/">Back to all containers</a>'
         if link := dozzle(*box.split("/", 1)) if "/" in box else None:
-            facts += f' <a href="{h(link)}">Open in Dozzle</a>'
+            facts += f' <a href="{h(link)}" target="_blank" rel="noopener">Open in Dozzle</a>'
     elif view in VIEWS:
         facts = '<a href="/">Back to the dock</a>'
     band = f'<h1>{h(head)}</h1><p class="facts">{facts}</p>' + ("" if box or view in VIEWS else yard(top))
@@ -233,7 +233,7 @@ def problem(pid, q):
     else:
         acts = [button(p["id"], "reopen", "Reopen", "main")]
     if link := dozzle(p["server"], p["name"]):
-        acts.append(f'<a class="button" href="{h(link)}">Open in Dozzle</a>')
+        acts.append(f'<a class="button" href="{h(link)}" target="_blank" rel="noopener">Open in Dozzle</a>')
     total = p["total"] + sum(r["total"] for r in p["related"])
     lines = "".join(f'<li><span class="log">{h(r["line"])}</span><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}</small></li>' for r in
                     sorted(p["related"], key=lambda r: -r["total"]))
@@ -267,7 +267,7 @@ def containers(q):
         what = f'{icon(view)} {" · ".join(t for t in (f"{s["action"]} to fix" if s["action"] else "", f"{s["watch"]} to watch" if s["watch"] else "") if t)}' if view else "–"
         log = dozzle(server, name)
         rows += (f'<tr><td>{link}<small>{h(server)}</small><td>{h(state)}<td>{what}<td class=n>{num(s["week"])}<td class=n>{restarts}'
-                 f'<td>{f"""<a href="{h(log)}" aria-label="Log of {h(name)} in Dozzle">Log</a>""" if log else ""}')
+                 f'<td>{f"""<a href="{h(log)}" target="_blank" rel="noopener" aria-label="Log of {h(name)} in Dozzle">Log</a>""" if log else ""}')
     band = f'<h1>{plural(len(everything), "container")}</h1><p class="facts">On {plural(len(known), "server")}, those with problems first.</p>'
     body = f"""<div class="wide"><table><tr><th>Container<th>State<th>Problems<th class=n>Errors in 7 days<th class=n>Restarts<th>{rows}</table></div>"""
     return page("Containers", band, body, "Containers")
