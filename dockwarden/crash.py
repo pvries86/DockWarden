@@ -41,6 +41,20 @@ def judge(ev, stopped):
     return None
 
 
+def remember_state(server, ev, verdict):
+    """So the web interface knows right away that a container was started, or stopped on purpose."""
+    name, cid = ev["Actor"]["Attributes"].get("name", "?"), ev["Actor"]["ID"][:12]
+    if ev["Action"] == "die":
+        db.put(f"stop:{server}/{name}", [cid, not verdict])
+    elif ev["Action"] != "start":
+        return
+    known = db.get("containers", {})
+    if name in known.get(server, {}):
+        same = known[server][name][0] == cid
+        known[server][name] = [cid, known[server][name][1] if same else 0, "running" if ev["Action"] == "start" else "exited" if verdict else "stopped"]
+        db.put("containers", known)
+
+
 def gather(server, cid):
     c = docker_api.inspect(server, cid)
     st, secrets = c["State"], text.secrets_from(c["Config"].get("Env"))
@@ -101,6 +115,7 @@ def listen(server):
                 n = ev["timeNano"] + 1
                 db.put(key, f"{n // 10**9}.{n % 10**9:09d}")
                 verdict = judge(ev, stopped)
+                remember_state(server, ev, verdict)
                 if not verdict:
                     continue
                 kind, explanation = verdict

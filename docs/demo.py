@@ -38,7 +38,7 @@ def fill():
         with db.connect() as c:
             c.execute("UPDATE problems SET verdict=?, summary=?, advice=?, judged_at=? WHERE server=? AND name=?",
                       (verdict, summary, advice, NOW - 7200, server, name))
-    boxes = lambda names: {n: [f"{random.randrange(16**12):012x}", random.choice([0] * 9 + [2]), "exited" if n == "stirling-pdf" else "running"] for n in names}
+    boxes = lambda names: {n: [f"{random.randrange(16**12):012x}", random.choice([0] * 9 + [2]), "stopped" if n == "stirling-pdf" else "running"] for n in names}
     db.put("containers", {"home": boxes(HOME), "cloud": boxes(CLOUD)})
     db.put("disks", {"home": 71, "cloud": 38})
     source = lambda path, every, ago, files, size, **kw: {"id": "root@nas:" + path, "path": path, "every": every * 3600, "last": NOW - int(ago * 3600), "files": files,

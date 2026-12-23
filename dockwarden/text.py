@@ -2,7 +2,7 @@
 import re
 
 ERROR = re.compile(r"\b(error|err|fatal|panic|critical|crit|failed|failure|exception|denied|timeout|timed out|no space|expired|corrupt(?:ed|ion)?)\b", re.I)
-SEVERE = re.compile(r"\b(fatal|panic|critical|corrupt(?:ed|ion)?|no space|out of memory|read-only file system|i/o error|data loss)\b", re.I)
+SEVERE = re.compile(r"\b(fatal|panic|enospc|disk(?: is)? full|image is malformed|unrecoverable|critical|corrupt(?:ed|ion)?|no space|out of memory|read-only file system|i/o error|data loss)\b", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 SECRET_NAME = re.compile(r"pass|secret|token|key|auth|cred|dsn|_url$|_uri$", re.I)
 

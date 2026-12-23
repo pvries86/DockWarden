@@ -3,6 +3,23 @@ import os, time
 from . import config, db, docker_api, text
 
 
+def state_of(server, name, c):
+    """Docker calls every ended container 'exited'; here one that was stopped on purpose is 'stopped'."""
+    st = c["State"]
+    if st["Status"] != "exited" or st.get("OOMKilled"):
+        return st["Status"]
+    cid, meant = db.get(f"stop:{server}/{name}", ["", False])
+    if cid != c["Id"][:12]:  # it stopped while we were not looking
+        meant = str(st.get("ExitCode")) in config.IGNORE_EXIT_CODES.split(",")
+    return "stopped" if meant else "exited"
+
+
+def switched_off():
+    """Tells whether a container was stopped on purpose or removed; its problems then do not matter for now."""
+    known = db.get("containers", {})
+    return lambda server, name: server in known and known[server].get(name, ["", 0, "stopped"])[2] == "stopped"
+
+
 def read_container(server, cid, now):
     c = docker_api.inspect(server, cid)
     name = c["Name"].lstrip("/")
@@ -10,7 +27,7 @@ def read_container(server, cid, now):
     lines, errors = text.group(docker_api.log_lines(server, cid, c["Config"].get("Tty"), since=since, until=now),
                                text.secrets_from(c["Config"].get("Env")))
     db.save_errors(server, name, errors, now)
-    return name, c["Id"][:12], c.get("RestartCount", 0), c["State"]["Status"], lines, sum(e["count"] for e in errors)
+    return name, c["Id"][:12], c.get("RestartCount", 0), state_of(server, name, c), lines, sum(e["count"] for e in errors)
 
 
 def run():

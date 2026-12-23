@@ -62,6 +62,35 @@ class Crash(unittest.TestCase):
         self.assertIsNotNone(crash.judge(ev("die", 1031, exitCode="1"), s))
 
 
+class Off(Base):
+    def box(self, code=0, status="exited", oom=False):
+        return {"Id": "c1" * 32, "State": {"Status": status, "ExitCode": code, "OOMKilled": oom}}
+
+    def test_state(self):
+        state = lambda **kw: collect.state_of("a", "app", self.box(**kw))
+        self.assertEqual([state(), state(code=1), state(code=137, oom=True), state(status="running")], ["stopped", "exited", "exited", "running"])
+        db.put("stop:a/app", [("c1" * 32)[:12], True])         # seen: stopped on purpose, although the code says error
+        self.assertEqual(state(code=1), "stopped")
+
+    def test_problems_of_a_stopped_container(self):
+        db.save_errors("a", "app", [error()], 1)
+        event = lambda action, **a: {**ev(action, **a), "Actor": {"ID": "c1" * 32, "Attributes": {"name": "app", **a}}}
+        view = lambda: web.load()[0]["view"]
+        db.put("containers", {"a": {"app": [("c1" * 32)[:12], 0, "running"]}})
+        self.assertEqual((view(), len(review.due())), ("unjudged", 1))
+        crash.remember_state("a", event("die", exitCode="0"), None)
+        self.assertEqual((view(), review.due(), weekly.gather(dt.date.today())[1]), ("off", [], 0))
+        self.assertIn("Container is stopped", web.problems({}))
+        crash.remember_state("a", event("start"), None)
+        self.assertEqual(view(), "unjudged")
+        crash.remember_state("a", event("die", exitCode="1"), ("crash", "x"))
+        self.assertEqual(view(), "unjudged")                   # crashed: still a problem
+        db.put("containers", {"a": {}})                        # removed
+        self.assertEqual(view(), "off")
+        db.put("containers", {"b": {}})                        # server never read: do not hide anything
+        self.assertEqual(view(), "unjudged")
+
+
 class Docker(unittest.TestCase):
     def test_frames(self):
         b = b"".join(struct.pack(">BxxxI", s, len(t)) + t for s, t in ((1, b"hel"), (2, b"bad\n"), (1, b"lo\nrest")))
@@ -137,6 +166,17 @@ class Review(Base):
         self.assertEqual(self.go()[0], 0)
         db.save_errors("a", "app", [error("FATAL disk", 1)], 2)
         self.assertEqual(self.go()[0], 1)                      # severe: once is enough
+
+    def test_urgent(self):
+        db.save_errors("a", "app", [error()], 1)
+        self.assertFalse(review.urgent())                      # ordinary: waits for the hourly review
+        db.save_errors("a", "app", [error("error: No space left on device", 1)], 2)
+        self.assertTrue(review.urgent())
+        self.go()
+        self.assertFalse(review.urgent())                      # judged
+        for i in "abcdefg":
+            db.save_errors("a", i, [error("FATAL " + i, 1)], 3)
+        self.assertEqual([review.urgent() for _ in range(6)], [True] * 4 + [False] * 2)  # five a day
 
     def test_much_worse(self):
         db.save_errors("a", "app", [error()], 1)

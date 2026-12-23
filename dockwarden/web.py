@@ -4,9 +4,9 @@ from html import escape as h
 from . import backups, claude, collect, config, crash, db, notify
 
 VIEWS = {"action": "Needs action", "watch": "Keep an eye on", "unjudged": "Not judged", "harmless": "Harmless",
-         "ignored": "Ignored", "resolved": "Resolved"}
+         "off": "Container is stopped", "ignored": "Ignored", "resolved": "Resolved"}
 EMPTY = {"action": "Nothing needs your attention.", "watch": "Nothing to keep an eye on.", "unjudged": "Everything has been judged.",
-         "harmless": "No harmless errors.", "ignored": "You have not ignored anything.", "resolved": "Nothing resolved yet."}
+         "harmless": "No harmless errors.", "off": "No problems of stopped containers.", "ignored": "You have not ignored anything.", "resolved": "Nothing resolved yet."}
 DONE = {"resolve": "Resolved. If it happens again, it is judged and reported again.", "ignore": "Ignored. You will not hear about this again.",
         "reopen": "Reopened.", "judge": "Claude judges this again within a minute, if the daily limit allows it.",
         "review": "New errors are judged within a minute, if the daily limit allows it.", "backups": "The backups are checked within a minute.",
@@ -33,13 +33,14 @@ def status():
 
 def load():
     """All problems, with errors of the same cause below the problem they belong to."""
-    skip, counts = collect.ignored(), {}
+    skip, off, counts = collect.ignored(), collect.switched_off(), {}
     for r in db.rows("SELECT * FROM counts"):
         counts.setdefault(r["problem_id"], {})[r["day"]] = r["count"]
     every = {r["id"]: {**dict(r), "days": counts.get(r["id"], {}), "related": []} for r in db.rows("SELECT * FROM problems")}
     top = []
     for p in every.values():
         p["view"] = "ignored" if skip(p["name"], p["line"]) else p["status"] if p["status"] != "open" else \
+            "off" if off(p["server"], p["name"]) else \
             p["verdict"] if p["verdict"] in ("action", "watch", "harmless") else "unjudged"
         parent = every.get(p["same_as"])
         if parent and parent["status"] == p["status"]:
@@ -254,7 +255,7 @@ def containers(q):
         s = stats.setdefault((p["server"], p["name"]), {"action": 0, "watch": 0, "week": 0})
         if p["view"] in s:
             s[p["view"]] += 1
-        if p["view"] not in ("ignored", "resolved"):
+        if p["view"] not in ("off", "ignored", "resolved"):
             s["week"] += sum(n for _, n in last_days(p["all_days"], 7))
     known = db.get("containers", {})
     everything = [(server, name, *c) for server, found in known.items() for name, c in found.items()]

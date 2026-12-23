@@ -47,10 +47,12 @@ def scheduler():
         db.put("started:weekly", time.time())  # collect data first, so no report right away
     while True:
         try:
+            collected = False
             for job in ("nightly", "collect", "review", "backups", "weekly"):
-                if is_due(job, time.time()):
+                if is_due(job, time.time()) or job == "review" and collected and review.urgent():
                     db.put(f"started:{job}", time.time())
-                    run(job)
+                    done = run(job)
+                    collected = collected or job == "collect" and done
             db.put("scheduler", time.time())
         except Exception as e:
             print("scheduler error:", type(e).__name__, e, flush=True)

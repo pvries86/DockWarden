@@ -110,7 +110,7 @@ GROUPS = {
         "REVIEW_MINUTES": ("60", _number(15, 1440), "Minutes between reviews", "Nothing is asked if there are no new errors."),
     },
     "Checks": {
-        "COLLECT_MINUTES": ("15", _number(5, 1440), "Minutes between reading the logs", "Does not use Claude."),
+        "COLLECT_MINUTES": ("5", _number(1, 1440), "Minutes between reading the logs", "Does not use Claude, unless a new error looks severe."),
         "DISK_LIMIT": ("85", _number(10, 99), "Warn when a disk is this full (%)", ""),
         "RESTART_LIMIT": ("5", _number(1, 1000), "Warn after this many restarts in a day", ""),
         "BACKUP_GRACE": ("12", _number(1, 720), "Hours a backup may be late", "On top of its own schedule in Kopia."),

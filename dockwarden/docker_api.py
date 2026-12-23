@@ -113,7 +113,7 @@ def log_lines(server, cid, tty, since=None, until=None, tail=None):
 
 def events(server, since):
     """Runs until the connection drops or has been silent for an hour; the caller then reconnects."""
-    filters = {"type": ["container"], "event": ["die", "kill", "oom", "health_status"]}
+    filters = {"type": ["container"], "event": ["start", "die", "kill", "oom", "health_status"]}
     c, r = _request(server, "GET", "/events", {"since": since, "filters": json.dumps(filters)}, timeout=3600)
     try:
         while line := r.readline():

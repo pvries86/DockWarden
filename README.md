@@ -5,7 +5,7 @@ Watches the Docker containers in your homelab and only tells you what matters, t
 ![The dock: every container is a block, and containers with a problem are lit](docs/dock.jpg)
 
 - **Crash, failed health check or out of memory:** one notification with a short analysis by Claude. A deliberate stop or update does not count.
-- **All day:** counts error lines every 15 minutes, without AI. Claude only judges *new* kinds of errors, or known ones that get
+- **All day:** counts error lines every 5 minutes, without AI. Claude only judges *new* kinds of errors, or known ones that get
   much worse. You get a notification if you have to do something.
 - **Every night:** fixed rules for full disks and frequent restarts, without AI.
 - **Backups:** checks every three hours, without AI, whether [Kopia](https://kopia.io) still makes its backups: late, never made, files that
@@ -38,8 +38,8 @@ set `WEB_ADDRESS=0.0.0.0` if you trust everyone on your network.
 Use a Claude subscription (run `claude setup-token` on a computer with Claude Code) or an API key, and fill it in on the Settings page. Without either, crash
 notifications arrive without an analysis, errors are listed but not judged, and there is no weekly report.
 
-Usage stays low: similar errors are merged, every kind is judged once, and up to 40 go into one call. Reviews run at most once an hour and pause
-for an hour after a failed call. There are hard limits for 24 hours (20 calls, of which 10 for reviews). At the limit, crash notifications
+Usage stays low: similar errors are merged, every kind is judged once, and up to 40 go into one call. Reviews run at most once an hour, except
+for new errors that look severe (at most five times a day), and pause for an hour after a failed call. There are hard limits for 24 hours (20 calls, of which 10 for reviews). At the limit, crash notifications
 still arrive, without analysis.
 
 ### More servers
@@ -53,7 +53,7 @@ from `compose.yaml`.
 ## Web interface
 Problems with an explanation, advice and the course over 30 days, plus containers, backups, notifications, weekly reports and settings.
 Errors with the same cause are shown as one problem. *Resolve* reports it again if it comes back, *Ignore* does not.
-Problems that stay away for 14 days are resolved automatically.
+Problems that stay away for 14 days are resolved automatically. If you stop a container, its problems move out of sight until it runs again.
 
 ![Backups per folder, with the one that is late](docs/backups.jpg)
 

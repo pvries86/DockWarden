@@ -20,10 +20,12 @@ Answer with JSON only, in simple {config.REPORT_LANGUAGE} without markdown:
 
 def gather(today):
     w1, w2 = (today - dt.timedelta(days=7)).isoformat(), (today - dt.timedelta(days=14)).isoformat()
-    skip, hidden, items = collect.ignored(), 0, []
+    skip, off, hidden, items = collect.ignored(), collect.switched_off(), 0, []
     for p in db.rows("""SELECT p.*, sum(CASE WHEN c.day>=? THEN count ELSE 0 END) week, sum(CASE WHEN c.day<? THEN count ELSE 0 END) prev,
                           sum(c.day>=?) days FROM problems p JOIN counts c ON c.problem_id=p.id WHERE p.status='open' AND c.day>=? GROUP BY p.id HAVING week>0""",
                      (w1, w1, w1, w2)):
+        if off(p["server"], p["name"]):
+            continue
         if skip(p["name"], p["line"]):
             hidden += p["week"]
         else:
