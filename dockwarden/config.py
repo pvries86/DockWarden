@@ -1,4 +1,4 @@
-"""Secrets and addresses come from environment variables (.env.example). The rest (SETTINGS) can be changed in the web interface;
+"""Servers and folders come from environment variables (.env.example). The rest (SETTINGS) can be changed in the web interface;
 an environment variable with the same name then only is the starting value."""
 import os, re
 
@@ -22,9 +22,6 @@ SERVERS = _servers(_get("SERVERS", "local=unix:///var/run/docker.sock"))
 DATA_DIR = _get("DATA_DIR", "/data")
 VERSION = _get("DOCKWARDEN_VERSION", "development")
 PORT = int(_get("PORT", "8080"))
-NTFY_URL = _get("NTFY_URL", "https://ntfy.sh").rstrip("/")
-NTFY_TOPIC = _get("NTFY_TOPIC")
-NTFY_TOKEN = _get("NTFY_TOKEN")
 DOZZLE_URL = _get("DOZZLE_URL").rstrip("/")
 CLAUDE_HOME = _get("CLAUDE_HOME", os.path.join(DATA_DIR, "home"))
 CLAUDE_BIN = _get("CLAUDE_BIN", os.path.join(CLAUDE_HOME, ".local/bin/claude"))
@@ -68,6 +65,23 @@ def _codes(text):
     return codes
 
 
+def _secret(regex, message):
+    """Never shown in the web interface: an empty field keeps the current value, 'none' removes it."""
+    def parse(text):
+        if text and not re.fullmatch(regex, text):
+            raise ValueError(message)
+        return text
+    parse.secret = True
+    return parse
+
+
+def _address(text):
+    if not re.fullmatch(r"https?://[^\s/?#@]+[^\s?#@]*", text):
+        raise ValueError("Fill in an address such as https://ntfy.sh.")
+    return text.rstrip("/")
+
+
+_address.html = 'type="url" maxlength="200" required'
 _codes.html = 'type="text" maxlength="200"'
 _time = _pattern(r"([01]\d|2[0-3]):[0-5]\d", 'type="time" required', "Fill in a time such as 08:30.")
 _model = _pattern(r"[a-z][a-zA-Z0-9.\-\[\]]{1,60}", 'type="text" list="models" maxlength="60" required', "Fill in haiku, sonnet, opus or a full model name.")
@@ -77,10 +91,16 @@ _days = _choice({str(i): d for i, d in enumerate(("Monday", "Tuesday", "Wednesda
 GROUPS = {
     "Notifications": {
         "MODE": ("active", _choice({"active": "Send notifications", "shadow": "Shadow mode (store only)"}), "Mode", ""),
+        "NTFY_URL": ("https://ntfy.sh", _address, "Address of ntfy", "If you change this, the access token is removed."),
+        "NTFY_TOPIC": ("", _secret(r"[A-Za-z0-9_-]{1,64}", "Only letters, numbers, - and _, at most 64."), "Topic",
+                       "Anyone who knows the topic can read your notifications, so choose a long, random one."),
+        "NTFY_TOKEN": ("", _secret(r"[!-~]{8,300}", "This is not a complete token."), "Access token of ntfy", "Only for a server or topic that needs one."),
         "QUIET_UNTIL": ("08:30", _time, "Quiet until", "Findings that can wait are delivered at this time. Crashes are always sent right away."),
         "IGNORE_EXIT_CODES": ("0,130,137,143", _codes, "Ignored exit codes", "A container that stops with one of these did not crash."),
     },
     "Claude": {
+        "CLAUDE_TOKEN": ("", _secret(r"sk-ant-[!-~]{30,300}", "This is not a complete token; it starts with sk-ant-."), "Token",
+                         "Create it with: claude setup-token. An API key works too."),
         "REPORT_LANGUAGE": ("English", _pattern(r"[^\W\d_][^\W\d_ ()-]{0,29}", 'type="text" maxlength="30" required', "Fill in the name of a language."),
                             "Language", "For analyses and reports."),
         "CLAUDE_MODEL": ("sonnet", _model, "Model for crashes and the weekly report", ""),
@@ -107,6 +127,8 @@ saved = {}  # what was changed in the web interface, as text; filled by db.init
 
 
 def start_value(name):
+    if name == "CLAUDE_TOKEN":
+        return _get("CLAUDE_CODE_OAUTH_TOKEN") or _get("ANTHROPIC_API_KEY")
     return _get(name, SETTINGS[name][0])
 
 

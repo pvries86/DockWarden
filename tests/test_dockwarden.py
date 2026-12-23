@@ -1,6 +1,6 @@
 import datetime as dt, http.client, http.server, io, json, os, struct, subprocess, tempfile, threading, time, unittest, urllib.parse
 from unittest import mock
-os.environ.update(DATA_DIR=tempfile.mkdtemp(), SERVERS="a=tcp://a:1,b=tcp://b:1", MODE="shadow", CLAUDE_CODE_OAUTH_TOKEN="x")
+os.environ.update(DATA_DIR=tempfile.mkdtemp(), SERVERS="a=tcp://a:1,b=tcp://b:1", MODE="shadow", CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-" + "x" * 40, CLAUDE_BIN="/bin/sh")
 from dockwarden import __main__ as app, backups, claude, collect, config, crash, db, docker_api, nightly, review, text, web, weekly
 
 TODAY = dt.date.today().isoformat()
@@ -379,6 +379,26 @@ class Pages(Base):
         config.saved = {}
         db.init()
         self.assertEqual(config.WEEKLY_AT, "00:00")            # still there after a restart
+
+    def test_secrets_are_not_shown(self):
+        form = {k: "" if hasattr(s[1], "secret") else config.start_value(k) for k, s in config.SETTINGS.items()}
+        post = lambda **kw: self.ask("/settings", urllib.parse.urlencode({**form, **kw}))
+        token = "sk-ant-api03-" + "y" * 40
+        self.assertEqual(post(NTFY_TOPIC="my-topic-1", NTFY_TOKEN="tk_abcdefgh", CLAUDE_TOKEN=token)[0], 303)
+        self.assertEqual((config.NTFY_TOPIC, config.NTFY_TOKEN, config.CLAUDE_TOKEN), ("my-topic-1", "tk_abcdefgh", token))
+        for out in (self.ask("/settings")[1], post(DISK_LIMIT="0", NTFY_TOPIC="other-topic")[1], post(CLAUDE_TOKEN="sk-ant-half")[1]):
+            for secret in ("my-topic-1", "other-topic", "tk_abcdefgh", token, "sk-ant-half"):
+                self.assertNotIn(secret, out)
+        post()                                                 # empty fields keep what was there
+        self.assertEqual((config.NTFY_TOPIC, config.CLAUDE_TOKEN), ("my-topic-1", token))
+        post(NTFY_URL="https://other.example")                 # another server does not get the token
+        self.assertEqual((config.NTFY_TOKEN, config.NTFY_TOPIC), ("", "my-topic-1"))
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "bad " + token, "")) as run:
+            self.assertNotIn(token, self.ask("/test-claude", "")[1])
+            self.assertEqual(run.call_args.kwargs["env"]["ANTHROPIC_API_KEY"], token)
+            self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", run.call_args.kwargs["env"])
+        post(NTFY_TOPIC="none", CLAUDE_TOKEN="none")
+        self.assertEqual((config.NTFY_TOPIC, claude.available()), ("", False))
 
     def test_rules(self):
         self.addCleanup(os.remove, os.path.join(os.environ["DATA_DIR"], "ignore.txt"))

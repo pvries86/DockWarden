@@ -29,13 +29,13 @@ docker compose up -d
 ```
 
 Open http://localhost:8080. On another computer you first have to set `WEB_ADDRESS`; read the warning below.
-On the Settings page you can send a test notification.
+Fill in your ntfy topic and, if you want, a token for Claude on the Settings page, and use the test buttons there.
 
 **There is no login.** By default the web interface only listens on the server itself. Put a reverse proxy with a login in front, or
 set `WEB_ADDRESS=0.0.0.0` if you trust everyone on your network.
 
 ### Claude
-Use a Claude subscription (run `claude setup-token` on a computer with Claude Code) or an API key (`ANTHROPIC_API_KEY`). Without either, crash
+Use a Claude subscription (run `claude setup-token` on a computer with Claude Code) or an API key, and fill it in on the Settings page. Without either, crash
 notifications arrive without an analysis, errors are listed but not judged, and there is no weekly report.
 
 Usage stays low: similar errors are merged, every kind is judged once, and up to 40 go into one call. Reviews run at most once an hour and pause
@@ -62,8 +62,8 @@ Known, harmless errors can also be ignored with a rule on the Settings page, one
 such as Uptime Kuma.
 
 ### Settings
-Limits, times, models, the language of the analyses and shadow mode (store notifications instead of sending them) are on the Settings page.
-Passwords, addresses and servers stay in `.env`. Every setting can also be given a starting value with an environment variable, such as
+ntfy, Claude, limits, times, the language of the analyses and shadow mode (store notifications instead of sending them) are on the Settings page.
+The topic and tokens are stored in the data folder and never shown again. Servers stay in `.env`. Every setting can also be given a starting value with an environment variable, such as
 `DISK_LIMIT=90`; see `dockwarden/config.py`.
 
 ### Backups
@@ -77,7 +77,7 @@ schedules, so it needs no password. It does not test whether a backup can be res
 - With Claude set up, error lines are sent to Anthropic; notifications go to your ntfy server. Passwords, tokens and email addresses are
   hidden as well as possible, but this is not guaranteed to catch everything.
 - Claude only gets text and no tools.
-- Claude Code is not part of the image; the container downloads it from Anthropic at the first start, if Claude is set up.
+- Claude Code is not part of the image; the container downloads it from Anthropic once a token is filled in.
 
 ## Development
 `python -m unittest discover -s tests` runs the tests, and `DATA_DIR=/tmp/demo python docs/demo.py` shows the web interface with made-up data.

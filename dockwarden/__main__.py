@@ -2,7 +2,7 @@
    python -m dockwarden collect|review|backups|nightly|weekly     run one part once
    python -m dockwarden healthy                                   check for Docker"""
 import datetime as dt, http.server, sys, threading, time, urllib.request
-from . import backups, collect, config, crash, db, nightly, notify, review, web, weekly
+from . import backups, claude, collect, config, crash, db, nightly, notify, review, web, weekly
 
 JOBS = {"collect": collect.run, "review": review.run, "backups": backups.run, "nightly": nightly.run, "weekly": weekly.run}
 FAILED = {"nightly": "Nightly check failed", "weekly": "Weekly report failed"}
@@ -70,6 +70,7 @@ def main():
         sys.exit(0 if run(command) else 1)
     print(f"dockwarden started, servers: {', '.join(config.SERVERS)}{', shadow mode' if config.SHADOW else ''}", flush=True)
     crash.start()
+    threading.Thread(target=claude.keep_installed, daemon=True).start()
     threading.Thread(target=scheduler, daemon=True).start()
     http.server.ThreadingHTTPServer(("", config.PORT), web.Web).serve_forever()
 

@@ -12,7 +12,8 @@ DONE = {"resolve": "Resolved. If it happens again, it is judged and reported aga
         "review": "New errors are judged within a minute, if the daily limit allows it.", "backups": "The backups are checked within a minute.",
         "settings": "Settings saved. They apply from now on.", "rules": "Rules saved.",
         "test": "Test sent. It should arrive on your phone within a few seconds.",
-        "test-failed": "The test could not be sent. Check NTFY_URL, NTFY_TOPIC and NTFY_TOKEN in .env."}
+        "test-failed": "The test could not be sent. Check the address, topic and access token of ntfy.",
+        "claude": "Claude answered, so the token works."}
 ICONS = {"action": '<path d="M8 1.5 15 14H1z"/><path class="k" d="M8 6v4M8 11.6v.4"/>', "watch": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="M8 4.5V8l2.5 1.5"/>'}
 STYLE = open(os.path.join(os.path.dirname(__file__), "style.css"), encoding="utf-8").read()
 
@@ -308,30 +309,37 @@ def field(name, value, error):
     if hasattr(parse, "options"):
         options = "".join(f'<option value="{h(k)}"{" selected" if k == value.lower() else ""}>{h(t)}</option>' for k, t in parse.options.items())
         control = f'<select id="{name}" name="{name}"{describe}>{options}</select>'
+    elif hasattr(parse, "secret"):
+        known = "filled in, not shown" if getattr(config, name) else "empty"
+        control = (f'<input id="{name}" name="{name}" type="password" autocomplete="off" maxlength="300" placeholder="{known}"{describe}'
+                   f'{" aria-invalid=true" if error else ""}>')
+        hint += " Leave empty to keep it, or type none to remove it." if getattr(config, name) else ""
     else:
         control = f'<input id="{name}" name="{name}" value="{h(value)}" {parse.html}{describe}{" aria-invalid=true" if error else ""}>'
     note = (f'<strong>{h(error)}</strong> ' if error else "") + h(hint)
     return f'<div class="field"><label for="{name}">{h(label)}</label>{control}{f"""<small id="{name}-hint">{note}</small>""" if note else ""}</div>'
 
 
-def settings(q, values=None, errors=None):
+def settings(q, values=None, errors=None, notice=""):
     values = values or {k: config.saved.get(k, config.start_value(k)) for k in config.SETTINGS}
     groups = "".join(f'<fieldset><legend>{g}</legend>{"".join(field(k, values[k], (errors or {}).get(k)) for k in names)}</fieldset>'
                      for g, names in config.GROUPS.items())
-    known = {"Servers": ", ".join(config.SERVERS), "Topic for ntfy": "filled in" if config.NTFY_TOPIC else "missing, so nothing can be sent",
-             "Login for Claude": "filled in" if claude.available() else "missing, so errors are counted but not judged",
-             "Version": config.VERSION}
+    known = {"Servers": ", ".join(config.SERVERS), "Dozzle": config.DOZZLE_URL or "not set", "Version": config.VERSION}
     facts = "".join(f"<tr><th>{k}<td>{h(v)}" for k, v in known.items())
-    test = '<form method="post" action="/test"><button>Send a test notification</button></form>' if config.NTFY_TOPIC else ""
-    wrong = f'<p class="warn">{icon("action")} Nothing was saved. Correct the {plural(len(errors), "field")} marked below.</p>' if errors else ""
+    tests = "".join(f'<form method="post" action="{u}"><button>{t}</button></form>' for ok, u, t in (
+        (config.NTFY_TOPIC, "/test", "Send a test notification"), (claude.available(), "/test-claude", "Test Claude")) if ok)
+    missing = "".join(f"<p>{t}</p>" for ok, t in ((config.NTFY_TOPIC, "No topic for ntfy is filled in, so nothing can be sent."),
+                                                  (claude.available(), "No token for Claude is filled in, so errors are counted but not judged.")) if not ok)
+    wrong = f'<p class="warn">{icon("action")} Nothing was saved. Correct the {plural(len(errors), "field")} marked below.</p>' if errors else f'<p class="warn">{icon("action")} {h(notice)}</p>' if notice else ""
     band = '<h1>Settings</h1><p class="facts">Changes apply right away, without a restart.</p>'
     body = f"""{wrong}<form method="post" action="/settings" class="settings">{groups}
 <datalist id="models"><option value="haiku"><option value="sonnet"><option value="opus"></datalist><button>Save settings</button></form>
+<section><h2>Try it out</h2>{missing}<div class="tests">{tests}</div></section>
 <section><h2>Errors to ignore</h2><p>One per line: <span class="log">container name: part of the error line</span>. The Ignore button of a problem is easier;
 use this for errors that keep changing.</p>
 <form method="post" action="/rules"><textarea name="rules" rows="6" maxlength="15000" aria-label="Errors to ignore" spellcheck="false">
 {h(collect.ignore_rules())}</textarea><button>Save rules</button></form></section>
-<section><h2>Set in .env</h2><p>Passwords, addresses and access to servers are not shown or changed here.</p><table class="small">{facts}</table>{test}</section>"""
+<section><h2>Set in .env</h2><p>Access to servers can only be changed there.</p><table class="small">{facts}</table></section>"""
     return page("Settings", band, body, "Settings", q.get("done"))
 
 
@@ -340,12 +348,16 @@ def save_settings(form):
     values, errors = {}, {}
     for name, (_, parse, _, _) in config.SETTINGS.items():
         values[name] = form.get(name, [""])[0].strip()
+        if hasattr(parse, "secret"):  # empty: keep, none: remove
+            values[name] = getattr(config, name) if not values[name] else "" if values[name].lower() == "none" else values[name]
         try:
             values[name] = str(parse(values[name]))
         except ValueError as e:
             errors[name] = str(e)
     if errors:
         return settings({}, values, errors)
+    if values["NTFY_URL"] != config.NTFY_URL and not form.get("NTFY_TOKEN", [""])[0].strip():
+        values["NTFY_TOKEN"] = ""  # never send the token to another server
     # a new time counts from the next moment on, otherwise a report could start right after saving
     for job, names in (("nightly", ("NIGHTLY_AT",)), ("weekly", ("WEEKLY_DAY", "WEEKLY_AT"))):
         if any(values[n] != getattr(config, n) for n in names):
@@ -465,6 +477,12 @@ class Web(http.server.BaseHTTPRequestHandler):
                 return self.reply(303, "", Location="/settings?done=test")
             except Exception:
                 return self.reply(303, "", Location="/settings?done=test-failed")
+        if self.path == "/test-claude" and claude.available():
+            try:
+                claude.ask("test", "Answer with the word OK.", "You only answer with the word OK.", timeout=60)
+                return self.reply(303, "", Location="/settings?done=claude")
+            except Exception as e:
+                return self.reply(200, settings({}, notice=f"Claude cannot be used. {e}"))
         if m and action in ("resolve", "ignore", "reopen", "judge") and db.set_status(int(m[1]), action):
             if action == "judge":
                 db.put("started:review", 0)
