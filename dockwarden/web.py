@@ -1,4 +1,4 @@
-"""The web interface: plain HTML; only the dock and the settings page have a little JavaScript. There is no login, so put it behind a proxy that has one."""
+"""The web interface: plain HTML; only the dock, the problem page and the settings page have a little JavaScript. There is no login, so put it behind a proxy that has one."""
 import datetime as dt, http.server, json, os, re, threading, time, urllib.parse
 from html import escape as h
 from . import backups, claude, collect, config, crash, db, notify, text
@@ -17,6 +17,7 @@ DONE = {"resolve": "Resolved. If it happens again, it is judged and reported aga
 ICONS = {"action": '<path d="M8 1.5 15 14H1z"/><path class="k" d="M8 6v4M8 11.6v.4"/>', "watch": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="M8 4.5V8l2.5 1.5"/>'}
 STYLE = open(os.path.join(os.path.dirname(__file__), "style.css"), encoding="utf-8").read()
 SCRIPT = open(os.path.join(os.path.dirname(__file__), "settings.js"), encoding="utf-8").read()
+KEYS = open(os.path.join(os.path.dirname(__file__), "problem.js"), encoding="utf-8").read()
 YARD = open(os.path.join(os.path.dirname(__file__), "yard.js"), encoding="utf-8").read()
 AREAS = {"attention": "Needs attention", "running": "Running", "off": "Not running"}
 _saving = threading.Lock()
@@ -61,6 +62,23 @@ def load():
                 p["all_days"][day] = p["all_days"].get(day, 0) + n
         p["seen"] = max([p["last_at"] or p["last_seen"]] + [r["last_at"] or r["last_seen"] for r in p["related"]])
     return top
+
+
+def grouped(top, box=""):
+    """The problems per view, in the order of the list; box limits them to one container ("server/name")."""
+    mine = [p for p in top if not box or f"{p['server']}/{p['name']}" == box]
+    return {v: sorted((p for p in mine if p["view"] == v), key=lambda p: (p["seen"][:10], sum(p["all_days"].values())), reverse=True) for v in VIEWS}
+
+
+def find(top, pid):
+    return next((p for p in top if p["id"] == pid or any(r["id"] == pid for r in p["related"])), None)
+
+
+def around(top, p, box=""):
+    """The list that p is in, its place in there, and box if p really is of that container."""
+    box = box if box == f"{p['server']}/{p['name']}" else ""
+    items = grouped(top, box)[p["view"]]
+    return items, items.index(p), box
 
 
 def last_days(days, n):
@@ -143,19 +161,32 @@ def dozzle(server, name):
     return f"{config.DOZZLE_URL}/container/{c[0]}" if c and config.DOZZLE_URL else None
 
 
-def button(pid, action, label, cls=""):
-    return f'<form method="post" action="/problem/{pid}"><button name="do" value="{action}" class="{cls}">{label}</button></form>'
+def link_to(pid, box="", **kw):
+    query = urllib.parse.urlencode({k: v for k, v in {"container": box, **kw}.items() if v})
+    return f"/problem/{pid}" + (f"?{query}" if query else "")
+
+
+def button(pid, action, label, cls="", box=""):
+    return f'<form method="post" action="{h(link_to(pid, box))}"><button name="do" value="{action}" class="{cls}">{label}</button></form>'
 
 
 def url(**kw):
     return "/?" + urllib.parse.urlencode({k: v for k, v in kw.items() if v})
 
 
-def page(title, band, body, tab="", done=""):
+def undo(top, q):
+    """After resolve or ignore you are on another page: say which problem it was, with a way back."""
+    p = find(top, int(q["was"])) if re.fullmatch(r"\d{1,12}", q.get("was", "")) else None
+    if not p or p["status"] != {"resolve": "resolved", "ignore": "ignored"}.get(q.get("done")):
+        return ""
+    return f'<span>{h((p["summary"] or p["line"])[:160])}</span>{button(p["id"], "reopen", "Undo", box=q.get("container", ""))}'
+
+
+def page(title, band, body, tab="", done="", more=""):
     tabs = "".join(f'<a href="{u}"{" aria-current=page" if t == tab else ""}>{t}</a>' for u, t in
                    (("/", "Problems"), ("/containers", "Containers"), ("/backups", "Backups"), ("/notifications", "Notifications"), ("/reports", "Reports"),
                     ("/settings", "Settings")))
-    note = f'<p class="done" role="status">{DONE[done]}</p>' if done in DONE else ""
+    note = f'<div class="done" role="status">{DONE[done]}{more}</div>' if done in DONE else ""
     shadow = '<span class="shadow" title="Notifications are stored here, not sent">Shadow mode</span>' if config.SHADOW else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{h(title)} · DockWarden</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"></head><body>
@@ -195,10 +226,11 @@ def yard(top):
 <p class="news" role="status" hidden></p><script src="/yard.js" defer></script>"""
 
 
-def entry(p):
+def entry(p, box=""):
     week = sum(n for _, n in last_days(p["all_days"], 7))
     more = f'<br>{plural(len(p["related"]), "related error")}' if p["related"] else ""
-    text = f'<a href="/problem/{p["id"]}">{h(p["summary"])}</a>' if p["summary"] else f'<a class="log" href="/problem/{p["id"]}">{h(p["line"][:160])}</a>'
+    to = h(link_to(p["id"], box))
+    text = f'<a href="{to}">{h(p["summary"])}</a>' if p["summary"] else f'<a class="log" href="{to}">{h(p["line"][:160])}</a>'
     advice = f'<p>{h(p["advice"])}</p>' if p["advice"] and p["view"] == "action" else ""
     return (f'<li class="{p["view"]}"><div class="name">{h(p["name"])}<small>{h(p["server"])}, {ago(p["seen"])}</small><small>{clock(p["seen"])}</small></div>'
             f'<div class="what">{text}{advice}</div><div class="size">{spark(p["all_days"])}<small><b>{num(week)}</b> in 7 days{more}</small></div></li>')
@@ -206,8 +238,7 @@ def entry(p):
 
 def problems(q):
     box, view, top = q.get("container", ""), q.get("view"), load()
-    mine = [p for p in top if not box or f"{p['server']}/{p['name']}" == box]
-    groups = {v: sorted((p for p in mine if p["view"] == v), key=lambda p: (p["seen"][:10], sum(p["all_days"].values())), reverse=True) for v in VIEWS}
+    groups = grouped(top, box)
     n, w = len(groups["action"]), len(groups["watch"])
     head = f"{plural(n, 'problem')} need{'s' if n == 1 else ''} action" if n else "All quiet on the dock"
     if not n and groups["unjudged"] and not claude.available():
@@ -241,24 +272,31 @@ def problems(q):
             extra += '<form method="post" action="/review"><button>Judge new errors now</button></form>' if not box and claude.available() else ""
         else:
             extra = ""
-        rows = "".join(entry(p) for p in items[:300])
+        rows = "".join(entry(p, box) for p in items[:300])
         title = f'<h2>{VIEWS[v]} <b>{len(items)}</b></h2>' if view not in VIEWS else ""
         body += f'<section class="book">{title}{extra}{f"<ul>{rows}</ul>" if rows else f"""<p class="empty">{EMPTY[v]}</p>"""}</section>'
     if not box:
         rest = "".join(f'<a href="{h(url(view=v))}"{" aria-current=page" if v == view else ""}><b>{len(groups[v])}</b> {t}</a>' for v, t in VIEWS.items() if v not in shown)
         body += f'<nav class="rest" aria-label="Other errors">{rest}</nav>'
-    return page(head, band, body, "Problems", q.get("done"))
+    return page(head, band, body, "Problems", q.get("done"), undo(top, q))
 
 
 def problem(pid, q):
-    p = next((p for p in load() if p["id"] == pid or any(r["id"] == pid for r in p["related"])), None)
+    top = load()
+    p = find(top, pid)
     if not p:
         return None
     view = p["view"]
+    items, i, box = around(top, p, q.get("container", ""))
+    pager = ""
+    if len(items) > 1:
+        step = lambda j, rel, label: f'<a rel="{rel}" href="{h(link_to(items[j]["id"], box))}">{label}</a>' if 0 <= j < len(items) else f"<span>{label}</span>"
+        pager = (f'<nav class="pager" aria-label="{VIEWS[view]}">{step(i - 1, "prev", "Previous")}<b>{i + 1} of {len(items)}</b>'
+                 f'{step(i + 1, "next", "Next")}</nav><script src="/problem.js" defer></script>')
     if p["status"] == "open":
-        acts = [button(p["id"], "resolve", "Mark as resolved", "main"), button(p["id"], "ignore", "Ignore"), button(p["id"], "judge", "Judge again")]
+        acts = [button(p["id"], "resolve", "Mark as resolved", "main", box=box), button(p["id"], "ignore", "Ignore", box=box), button(p["id"], "judge", "Judge again", box=box)]
     else:
-        acts = [button(p["id"], "reopen", "Reopen", "main")]
+        acts = [button(p["id"], "reopen", "Reopen", "main", box=box)]
     if link := dozzle(p["server"], p["name"]):
         acts.append(f'<a class="button" href="{h(link)}" target="_blank" rel="noopener">Open in Dozzle</a>')
     total = p["total"] + sum(r["total"] for r in p["related"])
@@ -269,14 +307,28 @@ def problem(pid, q):
     latest = "".join(f"<li>{clock(t, '%a %-d %b, %H:%M:%S')}</li>" for t in times)
     latest = latest and f'<section><h2>Latest times</h2><ul class="times">{latest}</ul></section>'
     first = min([p["first_seen"]] + [r["first_seen"] for r in p["related"]])
-    band = f"""<p class="facts"><span class="tag {view}">{VIEWS[view]}</span> <a href="{h(url(container=p["server"] + "/" + p["name"]))}">{h(p["name"])}</a> on {h(p["server"])}</p>
+    band = f"""{pager}<p class="facts"><span class="tag {view}">{VIEWS[view]}</span> <a href="{h(url(container=p["server"] + "/" + p["name"]))}">{h(p["name"])}</a> on {h(p["server"])}</p>
 <h1 class="long">{h(p["summary"] or "Error in " + p["name"])}</h1>{f'<p class="advice">{h(p["advice"])}</p>' if p["advice"] else ''}<div class="acts">{"".join(acts)}</div>"""
     body = f"""<p class="hint">{judged}</p>
 <section><h2>Log line</h2><pre>{stamp(p)}{h(p["line"])}{chr(10) + h(p["next"]) if p["next"] else ""}</pre></section>
 <section><h2>Errors per day</h2><p>{plural(total, "time")} since {dt.date.fromisoformat(first):%-d %b %Y}, last {ago(p["seen"])}, {clock(p["seen"])}</p>{chart(p["all_days"])}</section>
 {latest}
 {f'<section><h2>Related errors</h2><p>Claude thinks these have the same cause.</p><ul class="plain">{lines}</ul></section>' if lines else ''}"""
-    return page(p["summary"] or p["name"], band, body, "Problems", q.get("done"))
+    return page(p["summary"] or p["name"], band, body, "Problems", q.get("done"), undo(top, q))
+
+
+def after(pid, action, box=""):
+    """Where to go after a button on the problem page: the next problem if this one is done, the list if it was the last."""
+    top = load()
+    p = find(top, pid)
+    if not p:
+        return None
+    items, i, box = around(top, p, box)
+    if action not in ("resolve", "ignore") or p["status"] != "open":
+        return link_to(pid, box, done=action)
+    if i + 1 < len(items):
+        return link_to(items[i + 1]["id"], box, done=action, was=p["id"])
+    return url(container=box, view="" if box or p["view"] in ("action", "watch") else p["view"], done=action, was=p["id"])
 
 
 def containers(q):
@@ -462,6 +514,8 @@ class Web(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, STYLE, "text/css")
             if path == "/settings.js":
                 return self.reply(200, SCRIPT, "text/javascript")
+            if path == "/problem.js":
+                return self.reply(200, KEYS, "text/javascript")
             if path == "/yard.js":
                 return self.reply(200, YARD, "text/javascript")
             if path == "/icon.svg":
@@ -498,7 +552,8 @@ class Web(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(403, page("Refused", "<h1>Request refused</h1>", ""))
         form = urllib.parse.parse_qs(self.rfile.read(int(size)).decode(errors="replace"), keep_blank_values=True)
-        action, m = form.get("do", [""])[0], re.fullmatch(r"/problem/(\d{1,12})", self.path)
+        path, _, query = self.path.partition("?")
+        action, m = form.get("do", [""])[0], re.fullmatch(r"/problem/(\d{1,12})", path)
         live = self.headers.get("Accept") == "application/json"
         if self.path == "/review":
             db.put("started:review", 0)  # the scheduler picks it up; the daily limits still apply
@@ -531,10 +586,10 @@ class Web(http.server.BaseHTTPRequestHandler):
                 return self.reply(303, "", Location="/settings?done=claude")
             except Exception as e:
                 return self.reply(200, settings({}, notice=f"Claude cannot be used. {e}"))
-        if m and action in ("resolve", "ignore", "reopen", "judge") and db.set_status(int(m[1]), action):
+        if m and action in ("resolve", "ignore", "reopen", "judge") and (to := after(int(m[1]), action, urllib.parse.parse_qs(query).get("container", [""])[0])) and db.set_status(int(m[1]), action):
             if action == "judge":
                 db.put("started:review", 0)
-            return self.reply(303, "", Location=f"/problem/{m[1]}?done={action}")
+            return self.reply(303, "", Location=to)
         self.reply(404, page("Not found", "<h1>This problem does not exist</h1>", ""))
 
     def log_message(self, *a):

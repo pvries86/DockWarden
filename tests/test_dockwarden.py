@@ -429,7 +429,7 @@ class Pages(Base):
         return out
 
     def test_pages(self):
-        for path in ("/", "/?view=harmless", "/containers", "/backups", "/notifications", "/reports", "/settings", "/settings.js", "/yard.js", "/style.css", "/icon.svg", "/healthy"):
+        for path in ("/", "/?view=harmless", "/containers", "/backups", "/notifications", "/reports", "/settings", "/settings.js", "/yard.js", "/problem.js", "/style.css", "/icon.svg", "/healthy"):
             self.assertEqual(self.ask(path)[0], 200, path)
         for path in ("/nope", "/problem/999", "/reports/999", "/../etc/passwd"):
             self.assertEqual(self.ask(path)[0], 404, path)
@@ -474,6 +474,47 @@ class Pages(Base):
         self.assertEqual(self.ask(f"/problem/{pid}", "do=ignore", **{"Sec-Fetch-Site": "same-origin"})[0], 303)
         self.assertEqual(db.rows("SELECT status FROM problems")[0][0], "ignored")
         self.assertEqual(self.ask(f"/problem/{pid}", "do=drop")[0], 404)
+
+    def go(self, path, do):
+        """Press a button on the problem page; returns where the browser is sent."""
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        c.request("POST", path, f"do={do}", {"Sec-Fetch-Site": "same-origin"})
+        out = c.getresponse().getheader("Location")
+        c.close()
+        return out
+
+    def test_next_and_previous(self):
+        for name, n in (("app", 30), ("other", 20), ("app", 10)):
+            db.save_errors("a", name, [error("error " + "xyz"[n // 10 - 1], n)], 1)
+        with db.connect() as c:
+            c.execute("UPDATE problems SET verdict='action', summary='Problem ' || id")
+        db.save_errors("a", "app", [error("error quiet")], 1)  # not judged, so another list
+        one, two, three, quiet = (r["id"] for r in db.rows("SELECT id FROM problems ORDER BY id"))
+        out = self.ask(f"/problem/{two}")[1]
+        self.assertIn(f'<a rel="prev" href="/problem/{one}">Previous</a><b>2 of 3</b><a rel="next" href="/problem/{three}">', out)
+        self.assertIn("<span>Previous</span><b>1 of 3</b>", self.ask(f"/problem/{one}")[1])
+        self.assertIn("<b>3 of 3</b><span>Next</span>", self.ask(f"/problem/{three}")[1])
+        self.assertNotIn('class="pager"', self.ask(f"/problem/{quiet}")[1])
+        # from the page of a container only through that container
+        self.assertIn(f'href="/problem/{one}?container=a%2Fapp"', self.ask("/?container=a/app")[1])
+        self.assertIn(f'<b>1 of 2</b><a rel="next" href="/problem/{three}?container=a%2Fapp">', self.ask(f"/problem/{one}?container=a/app")[1])
+        self.assertIn("<b>1 of 3</b>", self.ask(f"/problem/{one}?container=a/other")[1])
+        # done with one: on to the next, and undo
+        to = self.go(f"/problem/{one}?container=a/app", "resolve")
+        self.assertEqual(to, f"/problem/{three}?container=a%2Fapp&done=resolve&was={one}")
+        out = self.ask(to)[1]
+        self.assertIn(f"<span>Problem {one}</span>", out)
+        self.assertIn(">Undo</button>", out)
+        self.assertEqual(self.go(f"/problem/{one}", "reopen"), f"/problem/{one}?done=reopen")
+        self.assertNotIn(">Undo</button>", self.ask(to)[1])
+        # the last one goes back to the list; a second press on an old page stays there
+        self.assertEqual(self.go(f"/problem/{three}", "ignore"), f"/?done=ignore&was={three}")
+        self.assertIn(">Undo</button>", self.ask(f"/?done=ignore&was={three}")[1])
+        self.assertEqual(self.go(f"/problem/{three}", "ignore"), f"/problem/{three}?done=ignore")
+        self.assertEqual(self.go(f"/problem/{quiet}", "resolve"), f"/?view=unjudged&done=resolve&was={quiet}")
+        self.assertEqual(self.go(f"/problem/{two}", "judge"), f"/problem/{two}?done=judge")
+        self.assertEqual(self.ask("/?done=resolve&was=x")[0], 200)
+        self.assertIsNone(self.go("/problem/999", "resolve"))
 
     def test_settings(self):
         form = {k: config.start_value(k) for k in config.SETTINGS}

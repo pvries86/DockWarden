@@ -55,13 +55,16 @@ header .advice{font-size:19px;margin:14px 0 0;max-width:60ch;color:#fff}
 .tag{display:inline-block;padding:1px 9px;margin-right:8px;background:var(--steel);color:#fff;font-weight:600;font-size:14px}
 .tag.action{background:var(--alarm);color:var(--deep)}.tag.watch{background:var(--signal);color:var(--deep)}
 header .facts:has(.tag){margin:0 0 12px}
-.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
+.pager{float:right;display:flex;align-items:center;gap:6px 14px;margin:-6px 0 12px 24px;color:var(--mist);font-variant-numeric:tabular-nums}.pager b{font-weight:400;min-width:4.5em;text-align:center}
+.pager a,.pager span{padding:7px 14px;background:var(--deep);text-decoration:none;font-weight:600}.pager a:hover{background:#07151b}.pager span{background:none;opacity:.55}
+.acts{clear:both;display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
 button,.button{font:600 16px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;padding:9px 16px;border:0;cursor:pointer;text-decoration:none;display:inline-block;background:var(--ink);color:var(--page)}
 header button,header .button{background:var(--deep);color:#fff}header button:hover,header .button:hover{background:#07151b}
 header button.main{background:var(--signal);color:var(--deep)}header button.main:hover{background:#ffc646}
 /* logbook */
 main{padding-top:32px!important;padding-bottom:72px!important}
 .done{background:var(--sheet);border-left:0;padding:12px 16px;font-weight:600;margin-bottom:24px}
+.done:has(form){display:grid;grid-template-columns:1fr auto;gap:2px 20px;align-items:center}.done span{grid-column:1;color:var(--soft);font-weight:400;overflow-wrap:anywhere}.done form{grid-column:2;grid-row:1/3}
 ul{list-style:none;margin:0;padding:0}
 .book{margin-bottom:44px}.book h2 b{color:var(--soft);margin-left:4px}
 .book ul{border-top:2px solid var(--ink)}
@@ -117,6 +120,7 @@ input[type=number],input[type=time]{max-width:130px}[aria-invalid]{border:2px so
 .book li{grid-template-columns:1fr auto;gap:8px 16px}.name{grid-column:1}.size{grid-column:2;grid-row:1}.what{grid-column:1/3}.spark{width:82px;height:24px}
 .cell{width:34px;height:22px}.hook{width:34px}.hook::before{left:8px;right:8px}.hook i{left:11px;right:11px}.hook i::after{left:-9px;right:-9px}
 .blocks{--step:37px}.ground{flex-wrap:wrap}.ground.cranes{padding-right:40px}.area[data-area=running]{order:1;flex-basis:100%}.area:not([data-area=running]){max-width:145px}.yard{gap:22px}.quay:first-child{flex-basis:100%}header{padding-bottom:24px}
+.pager{float:none;justify-content:space-between;margin:0 0 18px}.pager a,.pager span{padding:10px 18px}
 .field{grid-template-columns:1fr}.field .bad{grid-column:1}
 /* a button opens the menu, as the links do not fit on one row */
 .top{flex-wrap:nowrap;gap:12px;position:relative}.top .menu{display:block;margin-left:auto}.top .shadow{order:0;white-space:nowrap;font-size:12px;padding:3px 7px}.top .brand{font-size:18px;gap:8px}.top .shadow+.menu{margin-left:0}
