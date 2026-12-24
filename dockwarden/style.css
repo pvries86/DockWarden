@@ -22,14 +22,15 @@ header a{color:#fff}header .facts{color:var(--mist);margin:10px 0 0}
 .top nav a{color:var(--mist);text-decoration:none;padding:4px 0}
 .top nav a:hover{color:#fff}.top nav a[aria-current]{color:#fff;box-shadow:0 3px var(--signal)}
 .shadow{margin-left:auto;font-size:14px;color:var(--mist);border:1px dashed var(--steel);padding:3px 10px}
-.yard{display:flex;flex-wrap:wrap;gap:24px 48px;margin-top:30px;align-items:end}
-.quay{position:relative;flex:0 1 auto;min-width:0;margin:0}.quay:first-child{flex:1 1 560px}
+.yard{overflow-x:clip;display:flex;flex-wrap:wrap;gap:24px 48px;margin-top:30px;align-items:stretch}
+.quay{position:relative;display:flex;flex-direction:column;flex:0 1 auto;min-width:0;margin:0}.quay:first-child{flex:1 1 560px}
 .quay h2{font-size:17px;margin:0 0 10px}.quay h2 small{color:var(--mist);font:14px system-ui,sans-serif;margin-left:6px}
-.ground{position:relative;display:flex;flex-wrap:wrap;align-items:end;gap:14px 20px}
+.ground{position:relative;flex:1;display:flex;align-items:end;gap:14px 20px}
 .ground.cranes{padding:74px 46px 0 0}
-.area{min-width:0;display:flex;flex-direction:column}.area[data-area=running]{flex:1 1 220px}.area:not([data-area=running]){max-width:177px}.area[hidden]{display:none}
+.area{min-width:0;display:flex;flex-direction:column}.area[data-area=running]{flex:1 1 0}.area:not([data-area=running]){flex:none;max-width:104px}.area[hidden]{display:none}
 .area small{order:1;color:var(--mist);font-size:13px;margin-top:5px;white-space:nowrap}
-.blocks{display:flex;flex-wrap:wrap-reverse;gap:3px;border-bottom:3px solid var(--steel);padding-bottom:3px}
+.blocks{--step:45px;display:flex;flex-wrap:wrap-reverse;gap:3px;border-bottom:3px solid var(--steel);padding-bottom:3px}
+.area[data-area=running] .blocks{width:calc(round(down,100% + 3px,var(--step)) - 3px)}
 .cell{width:42px;height:24px}.blocks .cell a{width:100%;height:100%}
 .crane{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;fill:none;stroke:#50788a;stroke-width:1.5}
 .crane rect{fill:#50788a;stroke:none}.crane .cab{fill:#6f97a8}
@@ -115,7 +116,7 @@ input[type=number],input[type=time]{max-width:130px}[aria-invalid]{border:2px so
 @media (max-width:760px){.in{padding:0 18px}.top{padding:14px 0 24px}
 .book li{grid-template-columns:1fr auto;gap:8px 16px}.name{grid-column:1}.size{grid-column:2;grid-row:1}.what{grid-column:1/3}.spark{width:82px;height:24px}
 .cell{width:34px;height:22px}.hook{width:34px}.hook::before{left:8px;right:8px}.hook i{left:11px;right:11px}.hook i::after{left:-9px;right:-9px}
-.ground.cranes{padding-right:40px}.area[data-area=running]{order:1;flex-basis:100%}.area:not([data-area=running]){max-width:145px}.yard{gap:22px}.quay:first-child{flex-basis:100%}header{padding-bottom:24px}
+.blocks{--step:37px}.ground{flex-wrap:wrap}.ground.cranes{padding-right:40px}.area[data-area=running]{order:1;flex-basis:100%}.area:not([data-area=running]){max-width:145px}.yard{gap:22px}.quay:first-child{flex-basis:100%}header{padding-bottom:24px}
 .field{grid-template-columns:1fr}.field .bad{grid-column:1}
 /* a button opens the menu, as the links do not fit on one row */
 .top{flex-wrap:nowrap;gap:12px;position:relative}.top .menu{display:block;margin-left:auto}.top .shadow{order:0;white-space:nowrap;font-size:12px;padding:3px 7px}.top .brand{font-size:18px;gap:8px}.top .shadow+.menu{margin-left:0}

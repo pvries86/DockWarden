@@ -127,7 +127,7 @@
     async work(job) {
       if (this.busy) return;
       this.busy = true;
-      try { await job(); } finally { this.busy = false; }
+      try { await job(); } finally { this.busy = false; this.draw(); }
     }
     // Start with the changed containers on top of the stacks where they were, then carry each to where it belongs now.
     changed(list) {
