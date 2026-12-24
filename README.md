@@ -48,7 +48,7 @@ gives full access, so only use it within a network you trust or a VPN. If you on
 from `compose.yaml`.
 
 ### Versions
-`latest` is the last release, `0.2` stays within 0.2, and `edge` is the current state of the main branch.
+`latest` is the last release, `0.3` stays within 0.3, and `edge` is the current state of the main branch.
 
 ## Web interface
 Problems with an explanation, advice and the course over 30 days, plus containers, backups, notifications, weekly reports and settings.
@@ -58,8 +58,8 @@ Problems that stay away for 14 days are resolved automatically. If you stop a co
 ![Backups per folder, with the one that is late](docs/backups.jpg)
 
 Known, harmless errors can also be ignored with a rule on the Settings page, one per line: `container name: part of the error line`.
-`/status` returns 200 if everything works, and 503 if a server cannot be reached or the nightly check did not run. Use it for a monitor
-such as Uptime Kuma.
+`/status` returns 200 if everything works, and 503 if a server cannot be reached, logs are not read, the nightly check did not run,
+a notification could not be sent or Claude keeps failing. Use it for a monitor such as Uptime Kuma, with its own way to notify you.
 
 ### Settings
 ntfy, Claude, limits, times, the language of the analyses and shadow mode (store notifications instead of sending them) are on the Settings page.

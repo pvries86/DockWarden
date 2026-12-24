@@ -1,4 +1,4 @@
-"""The web interface: plain HTML; only the settings page has a little JavaScript. There is no login, so put it behind a proxy that has one."""
+"""The web interface: plain HTML; only the dock and the settings page have a little JavaScript. There is no login, so put it behind a proxy that has one."""
 import datetime as dt, http.server, json, os, re, threading, time, urllib.parse
 from html import escape as h
 from . import backups, claude, collect, config, crash, db, notify, text
@@ -17,16 +17,23 @@ DONE = {"resolve": "Resolved. If it happens again, it is judged and reported aga
 ICONS = {"action": '<path d="M8 1.5 15 14H1z"/><path class="k" d="M8 6v4M8 11.6v.4"/>', "watch": '<circle cx="8" cy="8" r="6.5"/><path class="k" d="M8 4.5V8l2.5 1.5"/>'}
 STYLE = open(os.path.join(os.path.dirname(__file__), "style.css"), encoding="utf-8").read()
 SCRIPT = open(os.path.join(os.path.dirname(__file__), "settings.js"), encoding="utf-8").read()
+YARD = open(os.path.join(os.path.dirname(__file__), "yard.js"), encoding="utf-8").read()
+AREAS = {"attention": "Needs attention", "running": "Running", "off": "Not running"}
 _saving = threading.Lock()
 
 
 def status():
     now = time.time()
     calls = db.rows("SELECT count(*) n, coalesce(sum(input),0) i, coalesce(sum(output),0) o FROM calls WHERE time > ?", (now - 86400,))[0]
+    last = db.rows("SELECT time, result FROM notifications ORDER BY id DESC LIMIT 1")
+    tries = db.rows("SELECT ok FROM calls ORDER BY id DESC LIMIT 3")
     d = {"servers": {s: crash.connected.get(s, False) for s in config.SERVERS},
          "nightly": now - db.get("nightly_ok", 0) < 36 * 3600, "scheduler": now - db.get("scheduler", 0) < 1800,
+         "logs": now - db.get("collected", 0) < 1800 + 60 * int(config.COLLECT_MINUTES),
+         "ntfy": not (last and last[0]["result"].startswith("failed") and now - last[0]["time"] < 86400),
+         "claude": len(tries) < 3 or any(r["ok"] for r in tries),
          "claude_24h": {"calls": calls["n"], "limit": config.MAX_CALLS_PER_DAY, "input_tokens": calls["i"], "output_tokens": calls["o"]}}
-    return all(d["servers"].values()) and d["nightly"] and d["scheduler"], d
+    return all(d["servers"].values()) and all(d[k] for k in ("nightly", "scheduler", "logs", "ntfy", "claude")), d
 
 
 # ---------- data
@@ -153,32 +160,39 @@ def page(title, band, body, tab="", done=""):
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{h(title)} · DockWarden</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"></head><body>
 <header><div class="in"><div class="top"><a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">DockWarden</a>
-<nav aria-label="Main">{tabs}</nav>{shadow}</div>{band}</div></header><main class="in">{note}{body}</main></body></html>"""
+{shadow}<button type="button" class="menu" popovertarget="menu" aria-label="Menu"><svg viewBox="0 0 20 16" width="20" height="16" aria-hidden="true"><path d="M0 2h20M0 8h20M0 14h20"/></svg></button>
+<nav id="menu" popover aria-label="Main">{tabs}</nav></div>{band}</div></header><main class="in">{note}{body}</main></body></html>"""
 
 
 # ---------- pages
 
 def yard(top):
-    """Every container as a block on the quay, per server. Those with a problem are lit."""
+    """Every container as a block on the quay, per server and grouped by state. Those with a problem are lit. yard.js adds the crane."""
     worst = {}
     for p in top:
         if p["view"] in ("action", "watch"):
             worst.setdefault((p["server"], p["name"]), {"action": 0, "watch": 0})[p["view"]] += 1
     known, disks, out = db.get("containers", {}), db.get("disks", {}), ""
     for server in config.SERVERS:
-        blocks = ""
+        areas = {a: [] for a in AREAS}
         for name, (_, _, state) in sorted(known.get(server, {}).items(), key=lambda c: c[0].lower()):
             w = worst.get((server, name), {"action": 0, "watch": 0})
             view = next((v for v in ("action", "watch") if w[v]), "")
             say = f'{name}: ' + (f'{w[view]} {"to fix" if view == "action" else "to watch"}' if view else state if state != "running" else "nothing to report")
-            blocks += (f'<a class="{view or ("off" if state != "running" else "")}" href="{h(url(container=server + "/" + name))}" '
-                       f'aria-label="{h(say)}" data-tip="{h(say)}">{"!" if view == "action" else ""}</a>')
+            key = server + "/" + name
+            areas["attention" if view else "running" if state == "running" else "off"].append((view != "action", (
+                f'<span class="cell"><a class="{view or ("off" if state != "running" else "")}" href="{h(url(container=key))}" data-id="{h(key)}" data-name="{h(name)}" '
+                f'aria-label="{h(say)}" data-tip="{h(say)}">{"!" if view == "action" else ""}</a></span>')))
+        # one free place among the running ones, so that the crane has room to move
+        ground = "".join(f'<div class="area" data-area="{a}"{"" if areas[a] else " hidden"}><small>{t}</small><div class="blocks">'
+                         f'{"".join(b for _, b in sorted(areas[a], key=lambda b: b[0]))}{"<span class=cell></span>" if a == "running" else ""}</div></div>' for a, t in AREAS.items())
         full = disks.get(server)
         facts = "Docker cannot be reached" if not crash.connected.get(server) else plural(len(known.get(server, {})), "container") + \
             (f", disk {full}% full" if full is not None else "")
-        out += f'<section class="quay"><h2>{h(server)} <small>{facts}</small></h2><div class="blocks">{blocks}</div></section>'
+        out += f'<section class="quay"><h2>{h(server)} <small>{facts}</small></h2><div class="ground">{ground}</div></section>'
     return f"""<div class="yard">{out}</div>
-<p class="key"><span><i class="action">!</i> Needs action</span><span><i class="watch"></i> Keep an eye on</span><span><i></i> Fine</span><span><i class="off"></i> Not running</span></p>"""
+<p class="key"><span><i class="action">!</i> Needs action</span><span><i class="watch"></i> Keep an eye on</span><span class="tools" hidden><button type="button">Shuffle</button><button type="button">Pause crane</button></span></p>
+<p class="news" role="status" hidden></p><script src="/yard.js" defer></script>"""
 
 
 def entry(p):
@@ -276,7 +290,7 @@ def containers(q):
     known = db.get("containers", {})
     everything = [(server, name, *c) for server, found in known.items() for name, c in found.items()]
     none = {"action": 0, "watch": 0, "week": 0}
-    for server, name, cid, restarts, state in sorted(everything, key=lambda c: (-stats.get(c[:2], none)["action"], -stats.get(c[:2], none)["watch"],
+    for server, name, cid, restarts, state in sorted(everything, key=lambda c: (-stats.get(c[:2], none)["action"], -stats.get(c[:2], none)["watch"], c[4] != "running",
                                                                                  -stats.get(c[:2], none)["week"], c[1])):
         s = stats.get((server, name), none)
         view = next((v for v in ("action", "watch") if s[v]), None)
@@ -448,6 +462,8 @@ class Web(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, STYLE, "text/css")
             if path == "/settings.js":
                 return self.reply(200, SCRIPT, "text/javascript")
+            if path == "/yard.js":
+                return self.reply(200, YARD, "text/javascript")
             if path == "/icon.svg":
                 return self.reply(200, LOGO, "image/svg+xml")
             pages = {"/": problems, "/containers": containers, "/backups": backup_page, "/notifications": notifications,

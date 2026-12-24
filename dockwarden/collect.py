@@ -52,7 +52,8 @@ def run():
         restarts[server] = found
         db.put("containers", {**db.get("containers", {}), server: seen_now})
     db.put("collected", now)
-    print(f"collect: {n} containers, {lines} log lines, {errors} error lines, {time.time() - now:.0f} s, issues {issues}", flush=True)
+    # this container reads its own log too, so a normal line must not look like an error
+    print(f"collect: {n} containers, {lines} log lines, {errors} to look at, {time.time() - now:.0f} s, issues {issues}", flush=True)
     return restarts, issues
 
 

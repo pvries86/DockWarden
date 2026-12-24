@@ -1,4 +1,4 @@
-import datetime as dt, http.client, http.server, io, json, os, struct, subprocess, tempfile, threading, time, unittest, urllib.parse
+import datetime as dt, http.client, http.server, io, json, os, re, struct, subprocess, tempfile, threading, time, unittest, urllib.parse
 from unittest import mock
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), SERVERS="a=tcp://a:1,b=tcp://b:1", MODE="shadow", CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-" + "x" * 40, CLAUDE_BIN="/bin/sh")
 from dockwarden import __main__ as app, backups, claude, collect, config, crash, db, docker_api, nightly, review, text, web, weekly
@@ -104,6 +104,18 @@ class Docker(unittest.TestCase):
             return 54
         with mock.patch.object(docker_api, "containers", return_value=["1", "2"]), mock.patch.object(docker_api, "_df", df):
             self.assertEqual(docker_api.disk_percent("a"), 54)
+
+
+class Collect(Base):
+    def lines(self, **how):
+        out = io.StringIO()
+        with mock.patch.object(docker_api, "containers", **how), mock.patch("sys.stdout", out), \
+             mock.patch.object(collect, "read_container", return_value=("app", "1", 0, "running", 9, 3)):
+            collect.run()
+        return [f"{TODAY}T10:00:00Z {line}" for line in out.getvalue().splitlines()]
+
+    def test_does_not_report_itself(self):
+        self.assertEqual(text.group(self.lines(return_value=["1"])), (1, []))
 
 
 class Nightly(Base):
@@ -372,6 +384,31 @@ class Status(Base):
         self.assertIn("old", web.problems({"view": "unjudged"}))
 
 
+class Monitor(Base):
+    def test_status_page(self):
+        def ok():
+            with mock.patch.dict(crash.connected, {s: True for s in config.SERVERS}, clear=True):
+                return web.status()[0]
+        self.assertFalse(ok())                                 # nothing ran yet
+        for key in ("nightly_ok", "scheduler", "collected"):
+            db.put(key, time.time())
+        self.assertTrue(ok())
+        self.assertFalse(web.status()[0])                      # no connection to Docker
+        db.put("collected", time.time() - 7200)
+        self.assertFalse(ok())
+        db.put("collected", time.time())
+        db.save_notification("x", "t", "b", "failed: URLError")
+        self.assertFalse(ok())
+        db.save_notification("x", "t", "b", "sent")
+        self.assertTrue(ok())
+        with db.connect() as c:
+            c.executemany("INSERT INTO calls(time,kind,model,input,output,usd,ok) VALUES(1,'x','m',0,0,0,?)", [(1,), (0,), (0,)])
+        self.assertTrue(ok())
+        with db.connect() as c:
+            c.execute("INSERT INTO calls(time,kind,model,input,output,usd,ok) VALUES(1,'x','m',0,0,0,0)")
+        self.assertFalse(ok())
+
+
 class Pages(Base):
     @classmethod
     def setUpClass(cls):
@@ -392,7 +429,7 @@ class Pages(Base):
         return out
 
     def test_pages(self):
-        for path in ("/", "/?view=harmless", "/containers", "/backups", "/notifications", "/reports", "/settings", "/settings.js", "/style.css", "/icon.svg", "/healthy"):
+        for path in ("/", "/?view=harmless", "/containers", "/backups", "/notifications", "/reports", "/settings", "/settings.js", "/yard.js", "/style.css", "/icon.svg", "/healthy"):
             self.assertEqual(self.ask(path)[0], 200, path)
         for path in ("/nope", "/problem/999", "/reports/999", "/../etc/passwd"):
             self.assertEqual(self.ask(path)[0], 404, path)
@@ -407,6 +444,18 @@ class Pages(Base):
             out = self.ask(path)[1]
             for bad in ("<script", "<img src=x", "<b>x"):
                 self.assertNotIn(bad, out, path)
+
+    def test_dock_is_grouped_by_state(self):
+        db.save_errors("a", "bad", [error()], 1)
+        with db.connect() as c:
+            c.execute("UPDATE problems SET verdict='action'")
+        db.put("containers", {"a": {n: ["1", 0, s] for n, s in (("apple", "exited"), ("bad", "running"), ("cat", "running"), ("<b>", "running"))}})
+        with mock.patch.object(config, "SERVERS", {"a": "tcp://x"}):
+            out = self.ask("/")[1]
+        found = {k: re.findall('data-id="([^"]*)"', part) for k, part in re.findall(r'data-area="(\w+)"(.*?)</div></div>', out)}
+        self.assertEqual(found, {"attention": ["a/bad"], "running": ["a/&lt;b&gt;", "a/cat"], "off": ["a/apple"]})
+        table = self.ask("/containers")[1]
+        self.assertLess(table.index(">cat<"), table.index(">apple<"))
 
     def test_dozzle_opens_in_a_new_tab(self):
         db.save_errors("a", "app", [error()], 1)
