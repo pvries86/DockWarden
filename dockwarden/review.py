@@ -20,7 +20,7 @@ Leave out summary and advice for harmless items and items with same_as. Write su
 
 def due():
     """Problems without a verdict that occur more than incidentally or look severe, and known ones that got much worse."""
-    skip, off, per, out = collect.ignored(), collect.switched_off(), {}, []
+    skip, off, wait, per, out = collect.ignored(), collect.switched_off(), collect.waiting(), {}, []
     for p in db.rows("""SELECT p.*, (SELECT max(count) FROM counts WHERE problem_id=p.id) peak,
                           (SELECT count(*) FROM counts WHERE problem_id=p.id) days,
                           (SELECT count FROM counts WHERE problem_id=p.id ORDER BY day DESC LIMIT 1) latest
@@ -30,7 +30,7 @@ def due():
         else:
             wanted = p["total"] >= MIN_COUNT or p["attempts"] < 0 or text.SEVERE.search(p["line"])
         key = (p["server"], p["name"])
-        if wanted and not skip(p["name"], p["line"]) and not off(p["server"], p["name"]) and per.get(key, 0) < PER_CONTAINER:
+        if wanted and not wait(p) and not skip(p["name"], p["line"]) and not off(p["server"], p["name"]) and per.get(key, 0) < PER_CONTAINER:
             per[key] = per.get(key, 0) + 1
             out.append(p)
     return out[:BATCH]

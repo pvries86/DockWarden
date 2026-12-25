@@ -110,12 +110,76 @@ class Collect(Base):
     def lines(self, **how):
         out = io.StringIO()
         with mock.patch.object(docker_api, "containers", **how), mock.patch("sys.stdout", out), \
-             mock.patch.object(collect, "read_container", return_value=("app", "1", 0, "running", 9, 3)):
+             mock.patch.object(collect, "read_container", return_value=("app", "1", 0, "running", 9, 3, "2026-01-01T10:00:00")):
             collect.run()
         return [f"{TODAY}T10:00:00Z {line}" for line in out.getvalue().splitlines()]
 
     def test_does_not_report_itself(self):
         self.assertEqual(text.group(self.lines(return_value=["1"])), (1, []))
+
+
+class Restart(Base):
+    T0 = 1_800_000_000 // 86400 * 86400 + 36000  # 10:00 UTC
+
+    def at(self, minute):
+        return collect.iso(self.T0 + minute * 60)
+
+    def go(self, minute, started, errors=(), states=()):
+        """One round of reading; started: per server the minute in which each container started, errors: (server, name, line, minute)."""
+        def read(server, name, now):
+            for s, n, line, m in errors:
+                if (s, n) == (server, name):
+                    db.save_errors(s, n, text.group([f"{self.at(m)}.5Z {line}"])[1], now)
+            i = int(name[1:])
+            state = dict(states).get(name, "running")
+            return name, name, 0, state, 1, 0, self.at(started[server][i])
+        with mock.patch.object(collect.time, "time", return_value=self.T0 + minute * 60), mock.patch.object(collect, "read_container", side_effect=read), \
+             mock.patch.object(docker_api, "containers", side_effect=lambda s: [f"c{i}" for i in range(len(started[s]))]):
+            collect.run()
+        return [p["line"] for p in review.due()]
+
+    def status(self, line):
+        return next(tuple(r) for r in db.rows("SELECT status, closed FROM problems WHERE line=?", (line,)))
+
+    def test_only_during_the_restart(self):
+        old, new = {"a": [-900, -800, -700], "b": [-900] * 3}, {"a": [10, 11, 12], "b": [-900] * 3}
+        self.go(0, old, [("a", "c0", "FATAL known", -5)])
+        self.assertIsNone(db.get("restart"))
+        with db.connect() as c:
+            c.execute("UPDATE problems SET verdict='action'")
+        during = [("a", "c0", "FATAL known", 10), ("a", "c0", "FATAL gone", 11), ("a", "c1", "FATAL stays", 11), ("b", "c0", "FATAL a is away", 8), ("a", "c2", "FATAL broken", 12)]
+        self.assertEqual(self.go(13, new, during), [])         # also those of the other server wait
+        self.assertIn("a restarted, so new errors wait until", web.problems({}))
+        self.assertFalse(review.urgent())
+        self.assertEqual(self.go(18, new), [])
+        self.assertEqual(sorted(self.go(21, new, [("a", "c1", "FATAL stays", 20.5)], {"c2": "exited"})), ["FATAL broken", "FATAL stays"])
+        self.assertEqual(self.status("FATAL gone"), ("resolved", "a"))
+        self.assertEqual(self.status("FATAL a is away"), ("resolved", "a"))
+        self.assertEqual(self.status("FATAL known"), ("open", None))  # was there before
+        gone = db.rows("SELECT id FROM problems WHERE line='FATAL gone'")[0]["id"]
+        self.assertIn("only happened while a restarted", web.problem(gone, {}))
+        self.assertNotIn("new errors wait", web.problems({}))
+        self.assertIn("FATAL gone", self.go(40, new, [("a", "c0", "FATAL gone", 39)]))  # back later: judged after all
+        self.assertEqual(self.status("FATAL gone"), ("open", None))
+        self.go(45, new)
+        self.assertEqual(self.status("FATAL gone"), ("open", None))
+
+    def test_resolved_before_and_opened_by_hand(self):
+        old, new = {"a": [-900] * 3, "b": [-900] * 3}, {"a": [10] * 3, "b": [-900] * 3}
+        self.go(0, old, [("a", "c0", "FATAL x", -5), ("a", "c0", "FATAL y", -5)])
+        with db.connect() as c:
+            c.execute("UPDATE problems SET status='resolved', resolved_at=?", (self.T0,))
+        self.assertEqual(self.go(13, new, [("a", "c0", "FATAL x", 11), ("a", "c0", "FATAL y", 11)]), [])
+        db.set_status(next(r["id"] for r in db.rows("SELECT id FROM problems WHERE line='FATAL y'")), "judge")
+        self.assertEqual([p["line"] for p in review.due()], ["FATAL y"])  # asked for by the owner: does not wait
+        self.go(21, new)
+        self.assertEqual(self.status("FATAL x"), ("resolved", "a"))
+        self.assertEqual(self.status("FATAL y"), ("open", None))
+
+    def test_not_a_restart(self):
+        self.go(0, {"a": [-900] * 3, "b": [-900, -900]})
+        self.assertEqual(self.go(10, {"a": [5, 5, -900], "b": [5, 5]}, [("a", "c0", "FATAL x", 6)]), ["FATAL x"])  # an update of some
+        self.assertIsNone(db.get("restart"))
 
 
 class Nightly(Base):

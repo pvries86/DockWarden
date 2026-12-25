@@ -35,7 +35,8 @@ def init():
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
         have = {r["name"] for r in c.execute("PRAGMA table_info(problems)")}
-        for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT"), ("times", "TEXT"), ("line_at", "TEXT")):
+        for column, kind in (("status", "TEXT DEFAULT 'open'"), ("resolved_at", "INTEGER"), ("last_at", "TEXT"), ("times", "TEXT"), ("line_at", "TEXT"),
+                             ("since", "TEXT"), ("closed", "TEXT")):  # first time since it is new or back; servers whose restart caused it
             if column not in have:
                 c.execute(f"ALTER TABLE problems ADD COLUMN {column} {kind}")
     config.saved = get("settings", {})
@@ -80,12 +81,14 @@ def save_errors(server, name, errors, until):
                 gap = c.execute("SELECT julianday(?)-julianday(?)", (e["day"], old["last_seen"])).fetchone()[0]
                 resolved = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(old["resolved_at"] or 0))
                 if old["status"] == "resolved" and e["last"] > resolved:  # back after it was resolved: judge and report again
-                    c.execute("UPDATE problems SET status='open', verdict=NULL, attempts=-1, alerted_at=NULL, same_as=NULL WHERE id=?", (pid,))
+                    c.execute("UPDATE problems SET status='open', verdict=NULL, attempts=-1, alerted_at=NULL, same_as=NULL, closed=NULL, "
+                              "since=? WHERE id=?", (e.get("at") or e["last"], pid))
                 elif old["verdict"] and gap > 14:  # back after a long silence: look again
                     c.execute("UPDATE problems SET verdict=NULL, attempts=0 WHERE id=?", (pid,))
             else:
-                pid = c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total,last_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                                (server, name, e["pattern"], e["line"], e["next"], e["day"], e["day"], e["count"], e["last"])).lastrowid
+                pid = c.execute("INSERT INTO problems(server,name,pattern,line,next,first_seen,last_seen,total,last_at,since) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                                (server, name, e["pattern"], e["line"], e["next"], e["day"], e["day"], e["count"], e["last"],
+                                 e.get("at") or e["last"])).lastrowid
             times = sorted((json.loads(old["times"] or "[]") if old else []) + e.get("times", [e["last"]]))[-text.KEEP_TIMES:]
             c.execute("UPDATE problems SET times=?, line_at=? WHERE id=?", (json.dumps(times), e.get("at"), pid))
             c.execute("INSERT INTO counts VALUES(?,?,?) ON CONFLICT DO UPDATE SET count=count+excluded.count", (pid, e["day"], e["count"]))
@@ -103,11 +106,11 @@ def set_status(pid, action):
         if not c.execute("SELECT 1 FROM problems WHERE id=?", (pid,)).fetchone():
             return False
         if action == "judge":  # attempts=-1 means: judge this, even if it happened only once
-            c.execute("UPDATE problems SET status='open', verdict=NULL, same_as=NULL, attempts=-1 WHERE id=?", (pid,))
-            c.execute("UPDATE problems SET verdict=NULL, same_as=NULL, attempts=-1 WHERE same_as=?", (pid,))
+            c.execute("UPDATE problems SET status='open', verdict=NULL, same_as=NULL, attempts=-1, since=NULL, closed=NULL WHERE id=?", (pid,))
+            c.execute("UPDATE problems SET verdict=NULL, same_as=NULL, attempts=-1, since=NULL WHERE same_as=?", (pid,))
         else:
             status = {"resolve": "resolved", "ignore": "ignored", "reopen": "open"}[action]
-            c.execute("UPDATE problems SET status=?, resolved_at=? WHERE id=? OR same_as=?",
+            c.execute("UPDATE problems SET status=?, resolved_at=?, since=NULL, closed=NULL WHERE id=? OR same_as=?",
                       (status, int(time.time()) if status == "resolved" else None, pid, pid))
         return True
 

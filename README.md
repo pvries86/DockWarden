@@ -54,7 +54,8 @@ from `compose.yaml`.
 Problems with an explanation, advice and the course over 30 days, plus containers, backups, notifications, weekly reports and settings.
 Errors with the same cause are shown as one problem. *Resolve* reports it again if it comes back, *Ignore* does not.
 Both take you to the next problem in the list, with *Undo* for the previous one. *Previous* and *Next*, or the arrow keys, go through the list without changing anything.
-Problems that stay away for 14 days are resolved automatically. If you stop a container, its problems move out of sight until it runs again.
+Problems that stay away for 14 days are resolved automatically.
+After the restart of a whole server, new errors wait 10 minutes. What does not happen again after that is resolved without a notification. If you stop a container, its problems move out of sight until it runs again.
 
 ![Backups per folder, with the one that is late](docs/backups.jpg)
 

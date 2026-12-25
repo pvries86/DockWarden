@@ -255,6 +255,8 @@ def problems(q):
     facts = (f'Logs read {ago(t) if t else "not yet"}. Nightly check {"done" if d["nightly"] else "overdue"}. '
              + (f'Claude used {c["calls"]} of {c["limit"]} calls in 24 hours.' if claude.available() else
                 "Claude is not set up, so errors are not judged."))
+    if (w := db.get("restart")) and not w["done"]:
+        facts += f' {h(" and ".join(w["servers"]))} restarted, so new errors wait until {clock(w["until"], "%H:%M")}.'
     if box:
         facts = f'On {h(box.partition("/")[0])}. <a href="/">Back to all containers</a>'
         if link := dozzle(*box.split("/", 1)) if "/" in box else None:
@@ -303,6 +305,8 @@ def problem(pid, q):
     lines = "".join(f'<li><span class="log">{stamp(r)}{h(r["line"])}</span><small>{plural(r["total"], "time")}, last {ago(r["last_at"] or r["last_seen"])}, {clock(r["last_at"] or r["last_seen"])}</small></li>' for r in
                     sorted(p["related"], key=lambda r: -r["total"]))
     judged = f'Judged by Claude {ago(p["judged_at"])}. It can be wrong: check the log line.' if p["judged_at"] and p["verdict"] else "Not judged by Claude yet."
+    if p["closed"] and view == "resolved":
+        judged = f'Resolved by itself: this only happened while {h(p["closed"])} restarted. If it happens again, it is judged and reported.'
     times = sorted((t for r in [p, *p["related"]] for t in json.loads(r["times"] or "[]")), reverse=True)[:text.KEEP_TIMES]
     latest = "".join(f"<li>{clock(t, '%a %-d %b, %H:%M:%S')}</li>" for t in times)
     latest = latest and f'<section><h2>Latest times</h2><ul class="times">{latest}</ul></section>'
